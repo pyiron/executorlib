@@ -277,6 +277,9 @@ class TestClusterExecutor(BaseExecutor):
                                     to be defined on the executor, rather than during the submission of the individual
                                     function.
         init_function (None): optional function to preset arguments for functions which are submitted later
+        restart_limit (int): The maximum number of restarting worker processes. Only available with
+                             block_allocation=True. Mirrors the restart_limit of the SlurmClusterExecutor, so restarting
+                             workers which were cancelled by the queuing system can be tested locally. Defaults to 0.
         disable_dependencies (boolean): Disable resolving future objects during the submission.
         refresh_rate (float): Set the refresh rate in seconds, how frequently the input queue is checked.
         plot_dependency_graph (bool): Plot the dependencies of multiple future objects without executing them. For
@@ -317,6 +320,7 @@ class TestClusterExecutor(BaseExecutor):
         hostname_localhost: bool | None = None,
         block_allocation: bool = False,
         init_function: Callable | None = None,
+        restart_limit: int = 0,
         disable_dependencies: bool = False,
         refresh_rate: float = 0.01,
         plot_dependency_graph: bool = False,
@@ -368,6 +372,9 @@ class TestClusterExecutor(BaseExecutor):
                                         resources have to be defined on the executor, rather than during the submission
                                         of the individual function.
             init_function (None): optional function to preset arguments for functions which are submitted later
+            restart_limit (int): The maximum number of restarting worker processes. Only available with
+                                 block_allocation=True. Mirrors the restart_limit of the SlurmClusterExecutor, so restarting
+                                 workers which were cancelled by the queuing system can be tested locally. Defaults to 0.
             disable_dependencies (boolean): Disable resolving future objects during the submission.
             refresh_rate (float): Set the refresh rate in seconds, how frequently the input queue is checked.
             plot_dependency_graph (bool): Plot the dependencies of multiple future objects without executing them. For
@@ -392,7 +399,27 @@ class TestClusterExecutor(BaseExecutor):
         resource_dict.update(
             {k: v for k, v in default_resource_dict.items() if k not in resource_dict}
         )
-        if not plot_dependency_graph:
+        check_restart_limit(
+            restart_limit=restart_limit, block_allocation=block_allocation
+        )
+        if not plot_dependency_graph and block_allocation:
+            # Mirror the block allocation mode of the SlurmClusterExecutor: long-lived workers which are restarted up
+            # to restart_limit times, started as local processes rather than as jobs of the queuing system.
+            super().__init__(
+                executor=create_single_node_executor(
+                    max_workers=max_workers,
+                    cache_directory=cache_directory,
+                    max_cores=max_cores,
+                    executor_kwargs=resource_dict,
+                    hostname_localhost=hostname_localhost,
+                    block_allocation=block_allocation,
+                    init_function=init_function,
+                    log_obj_size=log_obj_size,
+                    validator=validate_resource_dict_with_optional_keys,
+                    restart_limit=restart_limit,
+                )
+            )
+        elif not plot_dependency_graph:
             from executorlib.task_scheduler.file.spawner_subprocess import (
                 subprocess_execute,
             )
@@ -434,6 +461,7 @@ class TestClusterExecutor(BaseExecutor):
                         block_allocation=block_allocation,
                         init_function=init_function,
                         log_obj_size=log_obj_size,
+                        restart_limit=restart_limit,
                     ),
                     max_cores=max_cores,
                     refresh_rate=refresh_rate,
