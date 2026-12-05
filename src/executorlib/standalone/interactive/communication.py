@@ -66,6 +66,14 @@ class SocketInterface:
         data = cloudpickle.dumps(input_dict)
         if self._logger is not None:
             self._logger.warning("Send dictionary of size: " + str(sys.getsizeof(data)))
+        # A zmq.PAIR socket blocks on send() while no peer is connected. When the connected client process was
+        # terminated, for example a worker job cancelled by the queuing system while waiting for the next task, a
+        # blocking send() would never return. So wait until the socket is ready to send, while checking the client.
+        while not self._socket.poll(self._time_out_ms, zmq.POLLOUT):
+            if not self._spawner.poll():
+                raise ExecutorlibSocketError(
+                    "SocketInterface crashed during execution."
+                )
         self._socket.send(data)
 
     def receive_dict(self) -> dict:
@@ -102,7 +110,10 @@ class SocketInterface:
         Returns:
             dict: dictionary with response received from the connected client
         """
-        self.send_dict(input_dict=input_dict)
+        try:
+            self.send_dict(input_dict=input_dict)
+        except ExecutorlibSocketError as error:
+            return {"error": error}
         return self.receive_dict()
 
     def bind_to_random_port(self) -> int:
