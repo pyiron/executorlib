@@ -82,6 +82,8 @@ the features of executorlib as you need them:
    `asyncio` and batching in the order results arrive.
 12. [Document and share a workflow](https://executorlib.readthedocs.io/en/latest/story-12-document-and-share.html) - export the workflow graph and
    use the cache as an audit trail.
+13. [Harvest idle compute time on an overflow queue](https://executorlib.readthedocs.io/en/latest/story-13-overflow-queue-workers.html) - long-lived
+   worker jobs which are replaced automatically when SLURM preempts them.
 
 The cluster-specific settings like the partition, run time limits and the submission template are collected in one
 cell at the top of each story. Readers without access to an HPC cluster can start with
@@ -235,6 +237,7 @@ as hierarchical job scheduler within the allocations.
   * [Large Jobs which Each Fan Out into Many Small Tasks](https://executorlib.readthedocs.io/en/latest/story-10-fan-out-inside-jobs.html)
   * [Adaptive Workflows](https://executorlib.readthedocs.io/en/latest/story-11-adaptive-workflows.html)
   * [Document and Share a Workflow](https://executorlib.readthedocs.io/en/latest/story-12-document-and-share.html)
+  * [Harvest Idle Compute Time with Workers on an Overflow Queue](https://executorlib.readthedocs.io/en/latest/story-13-overflow-queue-workers.html)
 * [Comparison](https://executorlib.readthedocs.io/en/latest/comparison.html#comparison)
   * [At a glace](https://executorlib.readthedocs.io/en/latest/comparison.html#at-a-glance)
   * [Concurrent futures](https://executorlib.readthedocs.io/en/latest/comparison.html#concurrent-futures-the-python-standard-library)
