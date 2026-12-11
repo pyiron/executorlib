@@ -1,5 +1,6 @@
 import os
 import shutil
+import tempfile
 import unittest
 from time import sleep
 
@@ -35,6 +36,30 @@ def increment(counter):
 class AddClass:
     def __call__(self, a, b):
         return a+b
+
+
+def _make_counting_callable():
+    class CountingAdder:
+        def __call__(self, a, b, log_file):
+            with open(log_file, "a") as f:
+                f.write("run\n")
+            return a + b
+
+    return CountingAdder()
+
+
+def _make_dynamic_payload(value):
+    class Payload:
+        def __init__(self, i):
+            self.i = i
+
+    return Payload(value)
+
+
+def _echo_and_log(obj, log_file):
+    with open(log_file, "a") as f:
+        f.write("run\n")
+    return obj.i
 
 
 @unittest.skipIf(
@@ -126,6 +151,38 @@ class TestCacheFunctions(unittest.TestCase):
         self.assertIn("init_function", str(cm.warning))
         # Documents the incompatibility from https://github.com/pyiron/executorlib/issues/1084
         self.assertEqual(result_lst, [1, 1, 1])
+
+    def test_cache_reloads_dynamic_classes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_directory = os.path.join(tmpdir, "cache")
+            call_log = os.path.join(tmpdir, "callable_runs.txt")
+            arg_log = os.path.join(tmpdir, "arg_runs.txt")
+            with SingleNodeExecutor(cache_directory=cache_directory) as exe:
+                cloudpickle_register(ind=1)
+                self.assertEqual(
+                    exe.submit(_make_counting_callable(), 1, 2, call_log).result(), 3
+                )
+                self.assertEqual(
+                    exe.submit(_make_counting_callable(), 1, 2, call_log).result(), 3
+                )
+                self.assertEqual(
+                    exe.submit(
+                        _echo_and_log, _make_dynamic_payload("Al"), arg_log
+                    ).result(),
+                    "Al",
+                )
+                self.assertEqual(
+                    exe.submit(
+                        _echo_and_log, _make_dynamic_payload("Al"), arg_log
+                    ).result(),
+                    "Al",
+                )
+
+            with open(call_log) as f:
+                self.assertEqual(len(f.readlines()), 1)
+            with open(arg_log) as f:
+                self.assertEqual(len(f.readlines()), 1)
+            self.assertEqual(len(get_cache_data(cache_directory=cache_directory)), 2)
 
     def tearDown(self):
         shutil.rmtree("executorlib_cache", ignore_errors=True)
