@@ -49,15 +49,18 @@ def execute_with_pysqa(
         execute_command=pysqa_execute_command,
     )
     queue_id = get_queue_id(file_name=file_name)
-    if os.path.exists(file_name) and (
-        queue_id is None or qa.get_status_of_job(process_id=queue_id) is None
-    ):
+    # Resubmit unless the recorded job can still produce the output: pysqa reports jobs which
+    # failed (timeout, OOM, node failure, scancel, ...) as "error" via the slurm accounting
+    # database (sacct) or flux's listing of inactive jobs, rather than as unknown (None).
+    status = None if queue_id is None else qa.get_status_of_job(process_id=queue_id)
+    resubmit = status is None or status == "error"
+    if os.path.exists(file_name) and resubmit:
         os.remove(file_name)
         dump(file_name=file_name, data_dict=data_dict)
     elif not os.path.exists(file_name):
         dump(file_name=file_name, data_dict=data_dict)
     check_file_exists(file_name=file_name)
-    if queue_id is None or qa.get_status_of_job(process_id=queue_id) is None:
+    if resubmit:
         if resource_dict is None:
             resource_dict = {}
         if "cwd" in resource_dict and resource_dict["cwd"] is not None:
