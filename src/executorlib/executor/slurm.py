@@ -72,6 +72,10 @@ class SlurmClusterExecutor(BaseExecutor):
                                     to be defined on the executor, rather than during the submission of the individual
                                     function.
         init_function (None): optional function to preset arguments for functions which are submitted later
+        restart_limit (int): The maximum number of restarting worker processes. Only available with
+                             block_allocation=True. When a worker job is cancelled by the queuing system, for example
+                             on a preemptible overflow queue, the interrupted task is returned to the queue and a new
+                             worker job is submitted, until the restart limit is reached. Defaults to 0.
         disable_dependencies (boolean): Disable resolving future objects during the submission.
         refresh_rate (float): Set the refresh rate in seconds, how frequently the input queue is checked.
         plot_dependency_graph (bool): Plot the dependencies of multiple future objects without executing them. For
@@ -114,6 +118,7 @@ class SlurmClusterExecutor(BaseExecutor):
         hostname_localhost: bool | None = None,
         block_allocation: bool = False,
         init_function: Callable | None = None,
+        restart_limit: int = 0,
         disable_dependencies: bool = False,
         refresh_rate: float = 0.01,
         plot_dependency_graph: bool = False,
@@ -169,6 +174,10 @@ class SlurmClusterExecutor(BaseExecutor):
                                         resources have to be defined on the executor, rather than during the submission
                                         of the individual function.
             init_function (None): optional function to preset arguments for functions which are submitted later
+            restart_limit (int): The maximum number of restarting worker processes. Only available with
+                                 block_allocation=True. When a worker job is cancelled by the queuing system, for
+                                 example on a preemptible overflow queue, the interrupted task is returned to the queue
+                                 and a new worker job is submitted, until the restart limit is reached. Defaults to 0.
             disable_dependencies (boolean): Disable resolving future objects during the submission.
             refresh_rate (float): Set the refresh rate in seconds, how frequently the input queue is checked.
             plot_dependency_graph (bool): Plot the dependencies of multiple future objects without executing them. For
@@ -195,6 +204,9 @@ class SlurmClusterExecutor(BaseExecutor):
             {k: v for k, v in default_resource_dict.items() if k not in resource_dict}
         )
         check_log_obj_size(log_obj_size=log_obj_size)
+        check_restart_limit(
+            restart_limit=restart_limit, block_allocation=block_allocation
+        )
         if not plot_dependency_graph:
             import pysqa  # noqa
 
@@ -216,6 +228,7 @@ class SlurmClusterExecutor(BaseExecutor):
                         pysqa_config_directory=pysqa_config_directory,
                         backend="slurm",
                         validator=validate_resource_dict_with_optional_keys,
+                        restart_limit=restart_limit,
                     ),
                 )
 
@@ -256,6 +269,7 @@ class SlurmClusterExecutor(BaseExecutor):
                         hostname_localhost=hostname_localhost,
                         block_allocation=block_allocation,
                         init_function=init_function,
+                        restart_limit=restart_limit,
                     ),
                     max_cores=max_cores,
                     refresh_rate=refresh_rate,
