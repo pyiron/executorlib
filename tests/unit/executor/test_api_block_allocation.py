@@ -33,7 +33,7 @@ def kill_worker_on_first_call(marker_file):
 
     if not os.path.exists(marker_file):
         open(marker_file, "w").close()
-        os.kill(os.getpid(), signal.SIGKILL)
+        os.kill(os.getpid(), signal.SIGTERM)
     return os.getpid()
 
 
@@ -94,7 +94,7 @@ class TestTestClusterExecutorBlockAllocation(unittest.TestCase):
         ) as exe:
             cloudpickle_register(ind=1)
             first_pid = exe.submit(get_pid).result()
-            os.kill(first_pid, signal.SIGKILL)
+            os.kill(first_pid, signal.SIGTERM)
             wait_for_process_to_exit(pid=first_pid)
             restarted_pid = exe.submit(get_pid).result(timeout=60)
             self.assertNotEqual(first_pid, restarted_pid)
