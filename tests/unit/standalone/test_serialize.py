@@ -6,9 +6,9 @@ import textwrap
 import typing
 import unittest
 
-import cloudpickle
-
 from executorlib.standalone.serialize import (
+    _deterministic_dumps,
+    _deterministic_loads,
     _get_function_name,
     _get_hash,
     serialize_funct,
@@ -56,9 +56,15 @@ def _make_subclass_instance(value):
     class Base:
         offset = 1
 
+        def compute(self):
+            return self.offset
+
     class Child(Base):
         def __init__(self, i):
             self.i = i
+
+        def compute(self):
+            return super().compute() + self.i
 
     return Child(value)
 
@@ -68,7 +74,21 @@ def _make_enum_member():
         RED = 1
         BLUE = 2
 
+        def label(self):
+            return self.name.lower()
+
     return Color.RED
+
+
+def _make_mutually_recursive_instance():
+    class NodeA:
+        pass
+
+    class NodeB:
+        other = NodeA
+
+    NodeA.other = NodeB
+    return NodeA()
 
 
 class TestSerialization(unittest.TestCase):
@@ -93,6 +113,7 @@ class TestSerialization(unittest.TestCase):
         self.assertIsNone(err_1)
         self.assertIsNone(err_2)
         self.assertIsNone(err_diff)
+        self.assertTrue(key_1)
         self.assertEqual(key_1, key_2)
         self.assertNotEqual(key_1, key_diff)
 
@@ -109,52 +130,87 @@ class TestSerialization(unittest.TestCase):
         self.assertIsNone(err_1)
         self.assertIsNone(err_2)
         self.assertIsNone(err_diff)
+        self.assertTrue(key_1)
         self.assertEqual(key_1, key_2)
         self.assertNotEqual(key_1, key_diff)
 
     def test_dynamic_subclass_enum_and_typevar_deterministic_hash(self):
-        key_sub_1, _, _ = serialize_funct(
+        key_sub_1, _, err_sub_1 = serialize_funct(
             fn=echo, fn_args=[_make_subclass_instance(3)], fn_kwargs={}
         )
-        key_sub_2, _, _ = serialize_funct(
+        key_sub_2, _, err_sub_2 = serialize_funct(
             fn=echo, fn_args=[_make_subclass_instance(3)], fn_kwargs={}
         )
+        self.assertIsNone(err_sub_1)
+        self.assertIsNone(err_sub_2)
+        self.assertTrue(key_sub_1)
         self.assertEqual(key_sub_1, key_sub_2)
 
-        key_enum_1, _, _ = serialize_funct(
+        key_enum_1, _, err_enum_1 = serialize_funct(
             fn=echo, fn_args=[_make_enum_member()], fn_kwargs={}
         )
-        key_enum_2, _, _ = serialize_funct(
+        key_enum_2, _, err_enum_2 = serialize_funct(
             fn=echo, fn_args=[_make_enum_member()], fn_kwargs={}
         )
+        self.assertIsNone(err_enum_1)
+        self.assertIsNone(err_enum_2)
+        self.assertTrue(key_enum_1)
         self.assertEqual(key_enum_1, key_enum_2)
 
-        key_tv_1, _, _ = serialize_funct(
+        key_tv_1, _, err_tv_1 = serialize_funct(
             fn=echo, fn_args=[typing.TypeVar("T")], fn_kwargs={}
         )
-        key_tv_2, _, _ = serialize_funct(
+        key_tv_2, _, err_tv_2 = serialize_funct(
             fn=echo, fn_args=[typing.TypeVar("T")], fn_kwargs={}
         )
+        self.assertIsNone(err_tv_1)
+        self.assertIsNone(err_tv_2)
+        self.assertTrue(key_tv_1)
         self.assertEqual(key_tv_1, key_tv_2)
 
+        key_mut_1, _, err_mut_1 = serialize_funct(
+            fn=echo, fn_args=[_make_mutually_recursive_instance()], fn_kwargs={}
+        )
+        key_mut_2, _, err_mut_2 = serialize_funct(
+            fn=echo, fn_args=[_make_mutually_recursive_instance()], fn_kwargs={}
+        )
+        self.assertIsNone(err_mut_1)
+        self.assertIsNone(err_mut_2)
+        self.assertTrue(key_mut_1)
+        self.assertEqual(key_mut_1, key_mut_2)
+
     def test_user_hex_string_preserved_in_hash(self):
-        key_a, _, _ = serialize_funct(
+        key_a, _, err_a = serialize_funct(
             fn=echo,
             fn_args=[_make_data_instance("a" * 32)],
             fn_kwargs={},
         )
-        key_b, _, _ = serialize_funct(
+        key_b, _, err_b = serialize_funct(
             fn=echo,
             fn_args=[_make_data_instance("b" * 32)],
             fn_kwargs={},
         )
+        self.assertIsNone(err_a)
+        self.assertIsNone(err_b)
         self.assertNotEqual(key_a, key_b)
 
-    def test_get_hash_across_pickle_protocols_and_raw_bytes(self):
+    def test_deterministic_dumps_across_pickle_protocols_and_rebind(self):
+        member_1 = _make_enum_member()
+        member_2 = _make_enum_member()
+        color_cls_2 = type(member_2)
+        orig_label = color_cls_2.label
+
         for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            b1 = cloudpickle.dumps(_make_callable_class(), protocol=protocol)
-            b2 = cloudpickle.dumps(_make_callable_class(), protocol=protocol)
+            b1, _ = _deterministic_dumps(member_1, protocol=protocol)
+            b2, tracker_map_2 = _deterministic_dumps(member_2, protocol=protocol)
             self.assertEqual(_get_hash(b1), _get_hash(b2), f"protocol={protocol}")
+            rebound = _deterministic_loads(b1, class_tracker_map=tracker_map_2)
+            self.assertIs(rebound, member_2)
+            self.assertEqual(rebound, member_2)
+            self.assertIsInstance(rebound, color_cls_2)
+            # Reusing the live local class must not mutate its attributes/methods
+            self.assertIs(color_cls_2.label, orig_label)
+
         self.assertEqual(_get_hash(b"plain raw bytes"), _get_hash(b"plain raw bytes"))
 
     def test_main_module_classes_deterministic_across_subprocesses(self):
@@ -173,8 +229,10 @@ class TestSerialization(unittest.TestCase):
                 def __init__(self, i):
                     self.i = i
 
-            k_call, _, _ = serialize_funct(fn=Test(), fn_args=[1, 2], fn_kwargs={})
-            k_arg, _, _ = serialize_funct(fn=echo, fn_args=[MyClass("Al")], fn_kwargs={})
+            k_call, _, err_call = serialize_funct(fn=Test(), fn_args=[1, 2], fn_kwargs={})
+            k_arg, _, err_arg = serialize_funct(fn=echo, fn_args=[MyClass("Al")], fn_kwargs={})
+            assert err_call is None and k_call
+            assert err_arg is None and k_arg
             print(k_call)
             print(k_arg)
             """
@@ -191,6 +249,8 @@ class TestSerialization(unittest.TestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(
-            run_1.stdout.strip().splitlines(), run_2.stdout.strip().splitlines()
-        )
+        lines_1 = run_1.stdout.strip().splitlines()
+        lines_2 = run_2.stdout.strip().splitlines()
+        self.assertEqual(len(lines_1), 2)
+        self.assertTrue(all(lines_1))
+        self.assertEqual(lines_1, lines_2)

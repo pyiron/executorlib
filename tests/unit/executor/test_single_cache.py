@@ -1,6 +1,9 @@
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from time import sleep
 
@@ -183,6 +186,125 @@ class TestCacheFunctions(unittest.TestCase):
             with open(arg_log) as f:
                 self.assertEqual(len(f.readlines()), 1)
             self.assertEqual(len(get_cache_data(cache_directory=cache_directory)), 2)
+
+    def test_cache_preserves_dynamic_type_and_equality_across_subprocesses(self):
+        script = textwrap.dedent(
+            """
+            import sys
+            from enum import Enum
+            from executorlib import SingleNodeExecutor
+
+            cache_dir, log_file = sys.argv[1], sys.argv[2]
+
+            class Color(Enum):
+                RED = 1
+                BLUE = 2
+
+            class Payload:
+                def __init__(self, value):
+                    self.value = value
+
+                def __eq__(self, other):
+                    return isinstance(other, Payload) and self.value == other.value
+
+            def echo(x):
+                with open(log_file, "a") as f:
+                    f.write("echo\\n")
+                return x
+
+            def get_red():
+                with open(log_file, "a") as f:
+                    f.write("get_red\\n")
+                return Color.RED
+
+            if __name__ == "__main__":
+                with SingleNodeExecutor(cache_directory=cache_dir) as exe:
+                    res_enum = exe.submit(echo, Color.RED).result()
+                    res_global = exe.submit(get_red).result()
+                    res_obj = exe.submit(echo, Payload("Al")).result()
+                    print(
+                        res_enum == Color.RED,
+                        isinstance(res_enum, Color),
+                        res_enum is Color.RED,
+                        res_global == Color.RED,
+                        isinstance(res_global, Color),
+                        res_obj == Payload("Al"),
+                        isinstance(res_obj, Payload),
+                    )
+            """
+        )
+        script_modified = textwrap.dedent(
+            """
+            import sys
+            from enum import Enum
+            from executorlib import SingleNodeExecutor
+
+            cache_dir, log_file = sys.argv[1], sys.argv[2]
+
+            class Color(Enum):
+                RED = 1
+                BLUE = 2
+                GREEN = 3
+
+            class Payload:
+                def __init__(self, value):
+                    self.value = value
+
+                def __eq__(self, other):
+                    return isinstance(other, Payload) and self.value == other.value
+
+            def echo(x):
+                with open(log_file, "a") as f:
+                    f.write("echo\\n")
+                return x
+
+            if __name__ == "__main__":
+                with SingleNodeExecutor(cache_directory=cache_dir) as exe:
+                    res_enum = exe.submit(echo, Color.RED).result()
+                    print(res_enum == Color.RED, isinstance(res_enum, Color))
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = os.path.join(tmpdir, "cache")
+            log_file = os.path.join(tmpdir, "runs.txt")
+            script_path = os.path.join(tmpdir, "run_cache.py")
+            with open(script_path, "w") as f:
+                f.write(script)
+
+            run_1 = subprocess.run(
+                [sys.executable, script_path, cache_dir, log_file],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            run_2 = subprocess.run(
+                [sys.executable, script_path, cache_dir, log_file],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            expected = "True True True True True True True"
+            self.assertEqual(run_1.stdout.strip(), expected)
+            self.assertEqual(run_2.stdout.strip(), expected)
+            with open(log_file) as f:
+                runs = f.read().splitlines()
+            # Three distinct tasks run once in process 1 and all hit cache in process 2
+            self.assertEqual(len(runs), 3)
+
+            # Overwriting the same script with a modified Enum must cause a cache miss
+            # and return an instance of the updated Enum class.
+            with open(script_path, "w") as f:
+                f.write(script_modified)
+            run_3 = subprocess.run(
+                [sys.executable, script_path, cache_dir, log_file],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(run_3.stdout.strip(), "True True")
+            with open(log_file) as f:
+                runs_after_mod = f.read().splitlines()
+            self.assertEqual(len(runs_after_mod), 4)
 
     def tearDown(self):
         shutil.rmtree("executorlib_cache", ignore_errors=True)
