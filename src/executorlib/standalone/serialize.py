@@ -29,13 +29,9 @@ def _get_tracker_id_param_index(func: Callable[..., Any]) -> int | None:
         return None
 
 
-_UNPICKLE_TRACKER_HELPERS: dict[str, tuple[Callable[..., Any], int]] = {}
-for _helper_name in ("_make_skeleton_class", "_make_skeleton_enum", "_make_typevar"):
-    _helper_fn = getattr(_cloudpickle_internal, _helper_name, None)
-    if callable(_helper_fn):
-        _helper_idx = _get_tracker_id_param_index(_helper_fn)
-        if _helper_idx is not None:
-            _UNPICKLE_TRACKER_HELPERS[_helper_name] = (_helper_fn, _helper_idx)
+_UNPICKLE_TRACKER_NAMES: frozenset[str] = frozenset(
+    {"_make_skeleton_class", "_make_skeleton_enum", "_make_typevar"}
+)
 
 
 def _get_cloudpickle_tracker_id(obj: Any) -> str | None:
@@ -53,9 +49,11 @@ def _get_cloudpickle_tracker_id(obj: Any) -> str | None:
 
 
 def _unintern_str(value: Any) -> Any:
-    """Return a non-interned copy of plain ``str`` values for deterministic memoization."""
+    """Return a non-interned copy of plain ``str`` (and ``tuple[str, ...]``) values."""
     if type(value) is str:
         return "".join(value)
+    if type(value) is tuple and all(type(item) is str for item in value):
+        return tuple("".join(item) for item in value)
     return value
 
 
@@ -65,11 +63,17 @@ def _normalize_str_dict(mapping: dict[Any, Any]) -> dict[Any, Any]:
 
 
 def _clean_class_state(state: Any) -> Any:
-    """Drop lazy ``__slotnames__`` cache keys and unintern class state strings."""
+    """Canonicalize class state dicts across Python 3.12+ and cloudpickle roundtrips.
+
+    Drops CPython's lazy ``__slotnames__`` cache key, sorts keys so attribute
+    re-insertion (such as Python 3.13+'s ``__firstlineno__`` after
+    ``_class_setstate``) cannot alter the hash, and uninterns metadata strings
+    and string tuples (such as ``__static_attributes__``).
+    """
     if isinstance(state, tuple) and len(state) >= 1 and isinstance(state[0], dict):
         cleaned = {
             _unintern_str(k): _unintern_str(v)
-            for k, v in state[0].items()
+            for k, v in sorted(state[0].items(), key=lambda item: str(item[0]))
             if k != "__slotnames__"
         }
         return (cleaned, *state[1:])
@@ -235,18 +239,26 @@ class _DeterministicCloudUnpickler(pickle.Unpickler):
 
         return _reconstruct
 
-    def _class_setstate(self, obj: Any, state: Any) -> Any:
-        if id(obj) in self._reused_objects:
-            return obj
-        return _cloudpickle_internal._class_setstate(obj, state)
+    def _wrap_class_setstate(
+        self, orig_setstate: Callable[..., Any]
+    ) -> Callable[..., Any]:
+        def _class_setstate(obj: Any, state: Any) -> Any:
+            if id(obj) in self._reused_objects:
+                return obj
+            return orig_setstate(obj, state)
+
+        return _class_setstate
 
     def find_class(self, module: str, name: str) -> Any:
-        if module in ("cloudpickle", "cloudpickle.cloudpickle"):
-            if name in _UNPICKLE_TRACKER_HELPERS:
-                orig_fn, tracker_idx = _UNPICKLE_TRACKER_HELPERS[name]
-                return self._wrap_reconstructor(orig_fn, tracker_idx)
+        if module == "cloudpickle" or module.startswith("cloudpickle."):
+            if name in _UNPICKLE_TRACKER_NAMES:
+                orig_fn = super().find_class(module, name)
+                tracker_idx = _get_tracker_id_param_index(orig_fn)
+                if tracker_idx is not None:
+                    return self._wrap_reconstructor(orig_fn, tracker_idx)
+                return orig_fn
             if name == "_class_setstate":
-                return self._class_setstate
+                return self._wrap_class_setstate(super().find_class(module, name))
         return super().find_class(module, name)
 
 
