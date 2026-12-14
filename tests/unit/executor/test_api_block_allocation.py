@@ -3,10 +3,11 @@ import shutil
 import signal
 import tempfile
 import unittest
-from time import sleep
+from unittest.mock import patch
 
 from executorlib.api import TestClusterExecutor
 from executorlib.standalone.interactive.communication import ExecutorlibSocketError
+from executorlib.standalone.interactive.spawner import SubprocessSpawner
 from executorlib.standalone.serialize import cloudpickle_register
 
 
@@ -35,22 +36,6 @@ def kill_worker_on_first_call(marker_file):
         open(marker_file, "w").close()
         os.kill(os.getpid(), signal.SIGTERM)
     return os.getpid()
-
-
-def wait_for_process_to_exit(pid, timeout=10.0):
-    """The worker is a child of the test process, so poll until it is gone (or reaped)."""
-    for _ in range(int(timeout / 0.1)):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return
-        try:
-            finished_pid, _ = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if finished_pid == pid:
-            return
-        sleep(0.1)
 
 
 class TestTestClusterExecutorBlockAllocation(unittest.TestCase):
@@ -89,13 +74,22 @@ class TestTestClusterExecutorBlockAllocation(unittest.TestCase):
             self.assertEqual(exe.submit(get_pid).result(), restarted_pid)
 
     def test_restart_worker_cancelled_while_idle(self):
-        with TestClusterExecutor(
+        processes = []
+        bootup = SubprocessSpawner.bootup
+
+        def capture_process(spawner, *args, **kwargs):
+            started = bootup(spawner, *args, **kwargs)
+            processes.append(spawner._process)
+            return started
+
+        with patch.object(SubprocessSpawner, "bootup", capture_process), TestClusterExecutor(
             max_workers=1, block_allocation=True, restart_limit=1
         ) as exe:
             cloudpickle_register(ind=1)
             first_pid = exe.submit(get_pid).result()
+            self.assertEqual(processes[0].pid, first_pid)
             os.kill(first_pid, signal.SIGTERM)
-            wait_for_process_to_exit(pid=first_pid)
+            processes[0].wait(timeout=10)
             restarted_pid = exe.submit(get_pid).result(timeout=60)
             self.assertNotEqual(first_pid, restarted_pid)
 
