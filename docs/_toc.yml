@@ -18,6 +18,7 @@ parts:
   - file: story-10-fan-out-inside-jobs.ipynb
   - file: story-11-adaptive-workflows.ipynb
   - file: story-12-document-and-share.ipynb
+  - file: story-13-overflow-queue-workers.ipynb
 - caption: Background
   chapters:
   - file: comparison.md

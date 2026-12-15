@@ -153,5 +153,13 @@ class TestSlurmClusterInit(unittest.TestCase):
         with self.assertRaises(ValueError):
             SlurmClusterExecutor(block_allocation=True)
 
+    def test_slurm_cluster_block_allocation_restart_limit(self):
+        with self.assertRaises(ValueError):
+            SlurmClusterExecutor(block_allocation=True, restart_limit=2)
+
+    def test_slurm_cluster_restart_limit_requires_block_allocation(self):
+        with self.assertRaises(ValueError):
+            SlurmClusterExecutor(block_allocation=False, restart_limit=1)
+
     def test_slurm_cluster_file(self):
         self.assertTrue(SlurmClusterExecutor(block_allocation=False))

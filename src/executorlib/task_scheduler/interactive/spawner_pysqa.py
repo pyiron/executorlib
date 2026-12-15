@@ -235,6 +235,7 @@ def create_pysqa_block_allocation_scheduler(
     pysqa_config_directory: str | None = None,
     backend: str | None = None,
     validator: Callable = validate_resource_dict,
+    restart_limit: int = 0,
 ):
     check_init_function_with_cache(
         init_function=init_function, cache_directory=cache_directory
@@ -265,4 +266,5 @@ def create_pysqa_block_allocation_scheduler(
         executor_kwargs=executor_kwargs,
         spawner=PysqaSpawner,
         validator=validator,
+        restart_limit=restart_limit,
     )
