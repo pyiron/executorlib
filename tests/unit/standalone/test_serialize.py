@@ -1,16 +1,24 @@
 import enum
+import io
 import pickle
 import subprocess
 import sys
 import textwrap
 import typing
 import unittest
+from unittest import mock
 
+from executorlib.standalone import serialize as serialize_mod
 from executorlib.standalone.serialize import (
+    _DeterministicCloudUnpickler,
+    _clean_class_state,
     _deterministic_dumps,
     _deterministic_loads,
+    _get_cloudpickle_tracker_id,
     _get_function_name,
     _get_hash,
+    _get_tracker_id_param_index,
+    _unintern_str,
     serialize_funct,
 )
 
@@ -254,3 +262,90 @@ class TestSerialization(unittest.TestCase):
         self.assertEqual(len(lines_1), 2)
         self.assertTrue(all(lines_1))
         self.assertEqual(lines_1, lines_2)
+
+    def test_unregistered_dynamic_class_roundtrip_preserves_tracker_id(self):
+        class FreshBox:
+            def __init__(self, value: int):
+                self.value = value
+
+            def doubled(self) -> int:
+                return self.value * 2
+
+        blob_1, map_1 = _deterministic_dumps(FreshBox(7), register_classes=False)
+        reconstructed = _deterministic_loads(blob_1, class_tracker_map={})
+        self.assertIsNot(type(reconstructed), FreshBox)
+        self.assertEqual(reconstructed.doubled(), 14)
+
+        blob_2, map_2 = _deterministic_dumps(reconstructed, register_classes=False)
+        self.assertEqual(set(map_1.keys()), set(map_2.keys()))
+        rebound = _deterministic_loads(blob_2, class_tracker_map=map_1)
+        self.assertIsInstance(rebound, FreshBox)
+        self.assertEqual(rebound.doubled(), 14)
+
+    def test_deterministic_helper_edge_cases(self):
+        self.assertIsNone(_get_tracker_id_param_index(lambda x: x))
+
+        original_tuple = ("alpha", "beta")
+        uninterned_tuple = _unintern_str(original_tuple)
+        self.assertEqual(uninterned_tuple, original_tuple)
+        self.assertIsInstance(uninterned_tuple, tuple)
+
+        self.assertIsNone(_clean_class_state(None))
+        self.assertEqual(_clean_class_state({"a": 1}), {"a": 1})
+
+        unpickler = _DeterministicCloudUnpickler(io.BytesIO())
+        self.assertIsNone(unpickler._lookup_existing(None))
+        with mock.patch.object(
+            serialize_mod, "_get_tracker_id_param_index", return_value=None
+        ):
+            resolved = unpickler.find_class(
+                "cloudpickle.cloudpickle", "_make_skeleton_class"
+            )
+            self.assertIs(
+                resolved,
+                serialize_mod._cloudpickle_internal._make_skeleton_class,
+            )
+
+        class Dummy:
+            pass
+
+        with mock.patch.object(
+            serialize_mod._cloudpickle_internal,
+            "_DYNAMIC_CLASS_TRACKER_BY_CLASS",
+            None,
+            create=True,
+        ):
+            self.assertIsNone(_get_cloudpickle_tracker_id(Dummy))
+
+        with (
+            mock.patch.object(
+                serialize_mod._cloudpickle_internal,
+                "_DYNAMIC_CLASS_TRACKER_BY_CLASS",
+                {Dummy: "tracker-123"},
+                create=True,
+            ),
+            mock.patch.object(
+                serialize_mod._cloudpickle_internal,
+                "_DYNAMIC_CLASS_TRACKER_LOCK",
+                None,
+                create=True,
+            ),
+        ):
+            self.assertEqual(_get_cloudpickle_tracker_id(Dummy), "tracker-123")
+
+        key, data, err = serialize_funct(fn=my_function)
+        self.assertIsNone(err)
+        self.assertTrue(key)
+        self.assertEqual(data["args"], [])
+        self.assertEqual(data["kwargs"], {})
+
+        class UnpicklableObj:
+            def __reduce__(self):
+                raise TypeError("cannot pickle")
+
+        bad_key, bad_data, bad_err = serialize_funct(
+            fn=echo, fn_args=[UnpicklableObj()], fn_kwargs={}
+        )
+        self.assertEqual(bad_key, "")
+        self.assertEqual(bad_data, {})
+        self.assertIsInstance(bad_err, TypeError)

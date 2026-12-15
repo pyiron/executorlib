@@ -119,7 +119,6 @@ class _DeterministicCloudPickler(cloudpickle.Pickler):
         super().__init__(file, protocol=protocol)
         self.class_tracker_map: dict[str, Any] = {}
         self._in_progress: dict[int, int] = {} if _in_progress is None else _in_progress
-        self._computed_ids: dict[int, str] = {}
 
     def _compute_tracker_id(
         self,
@@ -167,10 +166,7 @@ class _DeterministicCloudPickler(cloudpickle.Pickler):
         if raw_tracker_id.startswith(_TRACKER_PREFIX):
             det_id = raw_tracker_id
             if not self._in_progress:
-                self._computed_ids[obj_id] = det_id
                 self.class_tracker_map[det_id] = obj
-        elif not self._in_progress and obj_id in self._computed_ids:
-            det_id = self._computed_ids[obj_id]
         else:
             args_without_tracker = _normalize_reconstructor_args(
                 args=args,
@@ -184,7 +180,6 @@ class _DeterministicCloudPickler(cloudpickle.Pickler):
                 state=clean_state,
             )
             if not self._in_progress:
-                self._computed_ids[obj_id] = det_id
                 self.class_tracker_map[det_id] = obj
 
         new_args = _normalize_reconstructor_args(

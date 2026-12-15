@@ -306,6 +306,27 @@ class TestCacheFunctions(unittest.TestCase):
                 runs_after_mod = f.read().splitlines()
             self.assertEqual(len(runs_after_mod), 4)
 
+    def test_refresh_memory_dict_clears_cancelled_class_tracker(self):
+        from concurrent.futures import Future
+
+        from executorlib.task_scheduler.file.shared import _refresh_memory_dict
+
+        cancelled_future: Future = Future()
+        cancelled_future.cancel()
+        class_tracker_dict = {"task_cancelled": {"executorlib:abc": object}}
+        status_check_dict = {"task_cancelled": 0.0}
+        updated = _refresh_memory_dict(
+            memory_dict={"task_cancelled": cancelled_future},
+            cache_dir_dict={"task_cancelled": "executorlib_cache"},
+            process_dict={},
+            status_check_dict=status_check_dict,
+            class_tracker_dict=class_tracker_dict,
+            refresh_rate=0.0,
+        )
+        self.assertEqual(updated, {})
+        self.assertEqual(class_tracker_dict, {})
+        self.assertEqual(status_check_dict, {})
+
     def tearDown(self):
         shutil.rmtree("executorlib_cache", ignore_errors=True)
         shutil.rmtree("cache_error", ignore_errors=True)
