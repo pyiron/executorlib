@@ -80,3 +80,34 @@ class TestBatched(unittest.TestCase):
         success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=set())
         self.assertTrue(success)
         self.assertEqual(done_lst, [])
+
+    def test_batched_futures_too_few_successful(self):
+        lst = [Future() for _ in range(5)]
+        lst[0].set_result(0)
+        lst[1].set_exception(ValueError("Error for 1"))
+        lst[2].set_exception(ValueError("Error for 2"))
+        lst[3].set_result(3)
+        skip_future = Future()
+        # The last future is still running, so the batch could still be filled with successful futures
+        success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=[])
+        self.assertTrue(success)
+        self.assertEqual(done_lst, [])
+        lst[4].set_exception(ValueError("Error for 4"))
+        success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=[])
+        self.assertFalse(success)
+        self.assertEqual(done_lst, [lst[1], lst[2], lst[4]])
+        # The successful futures are still available for the next batch
+        skip_future.set_result([id(f) for f in done_lst])
+        success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=[skip_future])
+        self.assertTrue(success)
+        self.assertEqual(done_lst, [lst[0], lst[3]])
+
+    def test_batched_futures_single_failed(self):
+        lst = [Future() for _ in range(3)]
+        lst[0].set_result(0)
+        lst[1].set_exception(ValueError("Error for 1"))
+        lst[2].set_result(2)
+        success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=[])
+        self.assertFalse(success)
+        self.assertEqual(len(done_lst), 3)
+        self.assertIsInstance(done_lst[0].exception(), ValueError)

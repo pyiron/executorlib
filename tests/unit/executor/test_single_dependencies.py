@@ -111,6 +111,19 @@ class TestExecutorWithDependencies(unittest.TestCase):
             t3 = time()
             self.assertTrue(t3-t2 > t2-t1)
 
+    def test_batched_error_mixed_batch(self):
+        with SingleNodeExecutor() as exe:
+            future_lst = [
+                exe.submit(return_input_dict, 1),
+                exe.submit(raise_error, parameter=0),
+                exe.submit(return_input_dict, 3),
+                exe.submit(return_input_dict, 4),
+            ]
+            batch_lst = exe.batched(future_lst, n=2)
+            self.assertEqual(len(batch_lst[0].result(timeout=60)), 2)
+            with self.assertRaises(RuntimeError):
+                batch_lst[1].result(timeout=60)
+
     def test_batched_error(self):
         with self.assertRaises(TypeError):
             with SingleNodeExecutor() as exe:
