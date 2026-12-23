@@ -1,4 +1,4 @@
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 import unittest
 
 from executorlib.standalone.interactive.arguments import (
@@ -59,6 +59,14 @@ class TestSerial(unittest.TestCase):
         f_without_exception = Future()
         self.assertTrue(check_exception_was_raised(future_obj=f_with_exception))
         self.assertFalse(check_exception_was_raised(future_obj=f_without_exception))
+
+    def test_cancelled_future(self):
+        f_cancelled = Future()
+        f_cancelled.cancel()
+        self.assertTrue(check_exception_was_raised(future_obj=f_cancelled))
+        exception_lst = get_exception_lst(future_lst=[Future(), f_cancelled])
+        self.assertEqual(len(exception_lst), 1)
+        self.assertIsInstance(exception_lst[0], CancelledError)
 
     def test_get_exception_lst(self):
         f_with_exception = Future()
