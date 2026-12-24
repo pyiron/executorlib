@@ -9,7 +9,7 @@ from executorlib.standalone.interactive.communication import (
     ExecutorlibSocketError,
     SocketInterface,
 )
-from executorlib.standalone.serialize import serialize_funct
+from executorlib.standalone.serialize import _serialize_funct_with_tracker
 
 
 def execute_task_dict(
@@ -135,12 +135,14 @@ def _execute_task_with_cache(
     """
     from executorlib.standalone.hdf import dump, get_cache_files, get_output
 
-    task_key, data_dict, serialize_exception = serialize_funct(
-        fn=task_dict["fn"],
-        fn_args=task_dict["args"],
-        fn_kwargs=task_dict["kwargs"],
-        resource_dict=task_dict.get("resource_dict", {}),
-        cache_key=cache_key,
+    task_key, data_dict, serialize_exception, class_tracker_map = (
+        _serialize_funct_with_tracker(
+            fn=task_dict["fn"],
+            fn_args=task_dict["args"],
+            fn_kwargs=task_dict["kwargs"],
+            resource_dict=task_dict.get("resource_dict", {}),
+            cache_key=cache_key,
+        )
     )
     if serialize_exception is not None:
         future_obj.set_exception(exception=serialize_exception)
@@ -163,6 +165,9 @@ def _execute_task_with_cache(
             else:
                 future_obj.set_exception(exception=output["error"])
         else:
-            _, _, result = get_output(file_name=file_name)
+            _, _, result = get_output(
+                file_name=file_name,
+                class_tracker_map=class_tracker_map,
+            )
             future_obj.set_result(result)
     return True

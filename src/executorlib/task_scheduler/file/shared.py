@@ -8,7 +8,7 @@ from typing import Any
 
 from executorlib.standalone.command import get_cache_execute_command
 from executorlib.standalone.hdf import get_cache_files, get_output, get_queue_id
-from executorlib.standalone.serialize import serialize_funct
+from executorlib.standalone.serialize import _serialize_funct_with_tracker
 from executorlib.task_scheduler.file.spawner_subprocess import subprocess_terminate
 
 
@@ -96,6 +96,7 @@ def execute_tasks_h5(
     file_name_dict: dict = {}
     duplicate_dict: dict = {}
     status_check_dict: dict = {}
+    class_tracker_dict: dict[str, dict[str, Any]] = {}
     while True:
         task_dict = None
         with contextlib.suppress(queue.Empty):
@@ -109,6 +110,7 @@ def execute_tasks_h5(
                 duplicate_dict=duplicate_dict,
                 cache_dir_dict=cache_dir_dict,
                 status_check_dict=status_check_dict,
+                class_tracker_dict=class_tracker_dict,
                 terminate_function=terminate_function,
                 validate_function=validate_function,
                 pysqa_config_directory=pysqa_config_directory,
@@ -132,12 +134,14 @@ def execute_tasks_h5(
                         executor_kwargs=executor_kwargs,
                     )
                 )
-                task_key, data_dict, serialize_exception = serialize_funct(
-                    fn=task_dict["fn"],
-                    fn_args=task_args,
-                    fn_kwargs=task_kwargs,
-                    resource_dict=task_resource_dict,
-                    cache_key=cache_key,
+                task_key, data_dict, serialize_exception, class_tracker_map = (
+                    _serialize_funct_with_tracker(
+                        fn=task_dict["fn"],
+                        fn_args=task_args,
+                        fn_kwargs=task_kwargs,
+                        resource_dict=task_resource_dict,
+                        cache_key=cache_key,
+                    )
                 )
                 data_dict["error_log_file"] = error_log_file
                 if task_key in memory_dict and memory_dict[task_key].done():
@@ -149,6 +153,7 @@ def execute_tasks_h5(
                         memory_dict=memory_dict,
                         process_dict=process_dict,
                         status_check_dict=status_check_dict,
+                        class_tracker_dict=class_tracker_dict,
                     )
                 if serialize_exception is not None:
                     task_dict["future"].set_exception(serialize_exception)
@@ -205,6 +210,7 @@ def execute_tasks_h5(
                         process_dict[task_key] = queue_id
                     memory_dict[task_key] = task_dict["future"]
                     cache_dir_dict[task_key] = cache_directory
+                    class_tracker_dict[task_key] = class_tracker_map
                 elif memory_dict[task_key] != task_dict["future"]:
                     if task_key not in duplicate_dict:
                         duplicate_dict[task_key] = []
@@ -223,6 +229,7 @@ def execute_tasks_h5(
                 process_dict=process_dict,
                 duplicate_dict=duplicate_dict,
                 status_check_dict=status_check_dict,
+                class_tracker_dict=class_tracker_dict,
                 terminate_function=terminate_function,
                 validate_function=validate_function,
                 pysqa_config_directory=pysqa_config_directory,
@@ -241,6 +248,7 @@ def _check_task_output(
     validate_function: Callable | None = None,
     status_check_dict: dict | None = None,
     duplicate_dict: dict | None = None,
+    class_tracker_dict: dict[str, dict[str, Any]] | None = None,
 ) -> Future:
     """
     Check the output of a task and set the result of the future object if available.
@@ -289,9 +297,17 @@ def _check_task_output(
             ),
         )
     else:
-        exec_flag, no_error_flag, result = get_output(file_name=file_name)
+        class_tracker_map = (
+            class_tracker_dict.get(task_key) if class_tracker_dict is not None else None
+        )
+        exec_flag, no_error_flag, result = get_output(
+            file_name=file_name,
+            class_tracker_map=class_tracker_map,
+        )
     if status_check_dict is not None:
         status_check_dict.pop(task_key, None)
+    if class_tracker_dict is not None and exec_flag:
+        class_tracker_dict.pop(task_key, None)
     _update_future(
         future_obj=future_obj,
         exec_flag=exec_flag,
@@ -315,6 +331,7 @@ def _remove_finished_task(
     memory_dict: dict,
     process_dict: dict,
     status_check_dict: dict,
+    class_tracker_dict: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """
     Remove the bookkeeping of a finished task, so a new task with the same key can be submitted.
@@ -325,10 +342,14 @@ def _remove_finished_task(
         process_dict (dict): The dictionary mapping task keys to process handles or queue IDs.
         status_check_dict (dict): The dictionary mapping task keys to the last time their queuing
             system job status was queried.
+        class_tracker_dict (dict, optional): The dictionary mapping task keys to deterministic
+            dynamic class tracker maps.
     """
     del memory_dict[task_key]
     process_dict.pop(task_key, None)
     status_check_dict.pop(task_key, None)
+    if class_tracker_dict is not None:
+        class_tracker_dict.pop(task_key, None)
 
 
 def _update_future(
@@ -446,6 +467,7 @@ def _refresh_memory_dict(
     process_dict: dict,
     duplicate_dict: dict | None = None,
     status_check_dict: dict | None = None,
+    class_tracker_dict: dict[str, dict[str, Any]] | None = None,
     terminate_function: Callable | None = None,
     validate_function: Callable | None = None,
     pysqa_config_directory: str | None = None,
@@ -483,6 +505,9 @@ def _refresh_memory_dict(
     if status_check_dict is not None:
         for key in cancelled_lst:
             status_check_dict.pop(key, None)
+    if class_tracker_dict is not None:
+        for key in cancelled_lst:
+            class_tracker_dict.pop(key, None)
     memory_updated_dict = {
         key: _check_task_output(
             task_key=key,
@@ -494,6 +519,7 @@ def _refresh_memory_dict(
             validate_function=validate_function,
             status_check_dict=status_check_dict,
             duplicate_dict=duplicate_dict,
+            class_tracker_dict=class_tracker_dict,
         )
         for key, value in memory_dict.items()
         if not value.done()
@@ -581,6 +607,7 @@ def _shutdown_executor(
     cache_dir_dict: dict,
     duplicate_dict: dict | None = None,
     status_check_dict: dict | None = None,
+    class_tracker_dict: dict[str, dict[str, Any]] | None = None,
     terminate_function: Callable | None = None,
     validate_function: Callable | None = None,
     pysqa_config_directory: str | None = None,
@@ -621,6 +648,7 @@ def _shutdown_executor(
                 process_dict=process_dict,
                 duplicate_dict=duplicate_dict,
                 status_check_dict=status_check_dict,
+                class_tracker_dict=class_tracker_dict,
                 terminate_function=terminate_function,
                 validate_function=validate_function,
                 pysqa_config_directory=pysqa_config_directory,
@@ -638,6 +666,7 @@ def _shutdown_executor(
                 process_dict=process_dict,
                 duplicate_dict=duplicate_dict,
                 status_check_dict=status_check_dict,
+                class_tracker_dict=class_tracker_dict,
                 terminate_function=terminate_function,
                 validate_function=validate_function,
                 pysqa_config_directory=pysqa_config_directory,
@@ -659,6 +688,7 @@ def _shutdown_executor(
             process_dict=process_dict,
             duplicate_dict=duplicate_dict,
             status_check_dict=status_check_dict,
+            class_tracker_dict=class_tracker_dict,
             terminate_function=terminate_function,
             validate_function=validate_function,
             pysqa_config_directory=pysqa_config_directory,
