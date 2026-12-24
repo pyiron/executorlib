@@ -7,7 +7,8 @@ def batched_futures(
     """
     Batch n completed future objects. If the number of completed futures is smaller than n and the end of the batch is
     not reached yet, then an empty list is returned. If n future objects are done, which are not included in the skip_set
-    then they are returned as batch.
+    then they are returned as batch. Failed future objects are only considered once all remaining future objects are done
+    and the successful ones are not sufficient to fill the batch.
 
     Args:
         lst (list): list of all future objects
@@ -15,7 +16,9 @@ def batched_futures(
         n (int): batch size
 
     Returns:
-        list: results of the batched futures
+        bool, list: False if the batch cannot be filled with successful futures, in this case the list contains only failed
+                    futures, True otherwise, and the list of futures in the batch, which is empty if the batch is not
+                    complete yet
     """
     skip_set = {fid for f in nested_skip_lst for fid in f.result()}
 
@@ -30,10 +33,10 @@ def batched_futures(
                 done_lst.append(v)
                 if len(done_lst) == n_expected:
                     return True, done_lst
-    if (len(lst) - len(skip_set)) == len(failed_lst):
-        return (
-            False,
-            failed_lst[:n_expected],
-        )  # raise the exception only after all futures have failed
+    if (len(lst) - len(skip_set)) == len(failed_lst) + len(done_lst):
+        # All remaining futures are done, but too few of them succeeded to fill the batch. Waiting any longer
+        # does not change this, so raise the exception. Only the failed futures are used up, this way the
+        # successful ones remain available for the following batches.
+        return False, failed_lst[:n_expected]
     else:
         return True, []
