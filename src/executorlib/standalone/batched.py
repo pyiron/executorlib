@@ -1,5 +1,7 @@
 from concurrent.futures import Future
 
+from executorlib.standalone.interactive.arguments import get_exception
+
 
 def batched_futures(
     lst: list[Future], nested_skip_lst: list[Future[list]], n: int
@@ -27,7 +29,7 @@ def batched_futures(
     n_expected = min(n, len(lst) - len(skip_set))
     for v in lst:
         if id(v) not in skip_set and v.done():
-            if v.exception() is not None:
+            if get_exception(future_obj=v) is not None:
                 failed_lst.append(v)
             elif id(v) not in skip_set and v.done():
                 done_lst.append(v)

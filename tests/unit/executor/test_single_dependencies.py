@@ -1,10 +1,10 @@
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 import unittest
 from time import sleep, time
 from queue import Queue
 from threading import Thread
 
-from executorlib import SingleNodeExecutor
+from executorlib import SingleNodeExecutor, get_item_from_future
 from executorlib.executor.single import create_single_node_executor
 from executorlib.task_scheduler.interactive.dependency import _execute_tasks_with_dependencies
 from executorlib.standalone.serialize import cloudpickle_register
@@ -128,6 +128,58 @@ class TestExecutorWithDependencies(unittest.TestCase):
         with self.assertRaises(TypeError):
             with SingleNodeExecutor() as exe:
                 exe.batched([])
+
+    def test_cancelled_input_future(self):
+        with SingleNodeExecutor() as exe:
+            f_input_waiting = Future()
+            f_waiting = exe.submit(return_input_dict, f_input_waiting)
+            f_next = exe.submit(return_input_dict, 1)
+            self.assertEqual(f_next.result(timeout=60), 1)
+            f_input_waiting.cancel()
+            with self.assertRaises(CancelledError):
+                f_waiting.result(timeout=60)
+            # The input is already cancelled when the task is submitted
+            f_submitted = exe.submit(return_input_dict, f_input_waiting)
+            with self.assertRaises(CancelledError):
+                f_submitted.result(timeout=60)
+            self.assertEqual(exe.submit(return_input_dict, 2).result(timeout=60), 2)
+
+    def test_cancelled_waiting_task(self):
+        with SingleNodeExecutor() as exe:
+            f_input = Future()
+            f_waiting = exe.submit(return_input_dict, f_input)
+            self.assertTrue(f_waiting.cancel())
+            f_input.set_exception(ValueError())
+            self.assertEqual(exe.submit(return_input_dict, 1).result(timeout=60), 1)
+            self.assertTrue(f_waiting.cancelled())
+
+    def test_input_future_wrong_key(self):
+        with SingleNodeExecutor() as exe:
+            f_dict = exe.submit(return_input_dict, {"a": 1})
+            f_wrong_key = exe.submit(
+                return_input_dict, get_item_from_future(f_dict, key="b")
+            )
+            with self.assertRaises(KeyError):
+                f_wrong_key.result(timeout=60)
+            self.assertEqual(exe.submit(return_input_dict, 1).result(timeout=60), 1)
+
+    def test_batched_cancelled_input_future(self):
+        with SingleNodeExecutor() as exe:
+            f_cancelled = Future()
+            f_cancelled.cancel()
+            future_lst = [exe.submit(return_input_dict, i) for i in range(2)]
+            batch_lst = exe.batched(future_lst + [f_cancelled], n=2)
+            self.assertEqual(sorted(batch_lst[0].result(timeout=60)), [0, 1])
+            with self.assertRaises(CancelledError):
+                batch_lst[1].result(timeout=60)
+
+    def test_batched_cancelled_batch(self):
+        with SingleNodeExecutor() as exe:
+            future_lst = [Future(), Future()]
+            batch_lst = exe.batched(future_lst, n=1)
+            self.assertTrue(batch_lst[0].cancel())
+            future_lst[0].set_result(1)
+            self.assertEqual(batch_lst[1].result(timeout=60), [1])
 
     def test_dependency_steps(self):
         cloudpickle_register(ind=1)

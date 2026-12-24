@@ -1,5 +1,4 @@
-from asyncio.exceptions import CancelledError
-from concurrent.futures import Future, TimeoutError
+from concurrent.futures import CancelledError, Future
 from typing import Any
 
 
@@ -52,29 +51,43 @@ def get_exception_lst(future_lst: list[Future]) -> list:
         future_lst (list): list of future objects
 
     Returns:
-        list: list of exceptions raised by the future objects in the list of future objects. Returns empty list if no
-              exception was raised.
+        list: list of exceptions raised by the future objects in the list of future objects, with a CancelledError for
+              each cancelled future object. Returns empty list if no exception was raised.
     """
-    return [
-        f.exception() for f in future_lst if check_exception_was_raised(future_obj=f)
-    ]
+    exception_lst = [get_exception(future_obj=f) for f in future_lst]
+    return [excp for excp in exception_lst if excp is not None]
 
 
-def check_exception_was_raised(future_obj: Future) -> bool:
+def get_exception(future_obj: Future) -> BaseException | None:
     """
-    Check if exception was raised by future object
+    Get the exception of a future object without waiting for the future object to complete
 
     Args:
         future_obj (Future): future object
 
     Returns:
-        bool: True if exception was raised, False otherwise
+        BaseException: exception raised by the future object, CancelledError if the future object was cancelled and None
+                       if the future object is not done yet or completed successfully.
     """
+    if not future_obj.done():
+        return None
     try:
-        excp = future_obj.exception(timeout=10**-10)
-        return excp is not None and not isinstance(excp, CancelledError)
-    except TimeoutError:
-        return False
+        return future_obj.exception()
+    except CancelledError as error:
+        return error
+
+
+def check_exception_was_raised(future_obj: Future) -> bool:
+    """
+    Check if exception was raised by future object or the future object was cancelled
+
+    Args:
+        future_obj (Future): future object
+
+    Returns:
+        bool: True if exception was raised or the future object was cancelled, False otherwise
+    """
+    return get_exception(future_obj=future_obj) is not None
 
 
 def update_futures_in_input(args: tuple, kwargs: dict) -> tuple[tuple, dict]:
