@@ -145,15 +145,19 @@ def execute_tasks_h5(
                     memory_dict=memory_dict,
                     duplicate_dict=duplicate_dict,
                 )
-                if task_key in memory_dict and memory_dict[task_key].done():
-                    if memory_dict[task_key].cancelled() and task_key in process_dict:
-                        # Without its entry the process could no longer be terminated.
-                        _cancel_processes(
-                            process_dict={task_key: process_dict[task_key]},
-                            terminate_function=terminate_function,
-                            pysqa_config_directory=pysqa_config_directory,
-                            backend=backend,
-                        )
+                if (
+                    task_key in memory_dict
+                    and memory_dict[task_key].done()
+                    and task_key not in duplicate_dict
+                ):
+                    if (
+                        memory_dict[task_key].cancelled()
+                        and task_key in process_dict
+                        and terminate_function == subprocess_terminate
+                    ):
+                        # Without its entry the process could no longer be terminated. A job in
+                        # a queuing system keeps running, the new task is attached to it again.
+                        subprocess_terminate(task=process_dict[task_key])
                     # The previous task with the same key already finished, but was not yet
                     # removed by _refresh_memory_dict(). Handle the new task like a new
                     # submission, rather than as a duplicate which is never resolved.

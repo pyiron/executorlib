@@ -218,6 +218,43 @@ class TestCacheExecutorSerial(unittest.TestCase):
             # Windows cannot delete the directory while the process is running in it
             process_lst[-1].wait(timeout=15)
 
+    def test_resubmit_does_not_terminate_cancelled_queue_job(self):
+        terminated_lst, terminated_before_lst = [], []
+
+        with TemporaryDirectory() as tmp:
+            q = Queue()
+            fs1, fs2 = Future(), Future()
+
+            def execute(*args, **kwargs):
+                terminated_before_lst.append(len(terminated_lst))
+                fs1.cancel()
+                return 1
+
+            for fs in [fs1, fs2]:
+                q.put(
+                    {
+                        "fn": my_funct,
+                        "args": (7,),
+                        "kwargs": {"b": 2},
+                        "future": fs,
+                        "resource_dict": {},
+                    }
+                )
+            q.put({"shutdown": True, "wait": False, "cancel_futures": True})
+            execute_tasks_h5(
+                future_queue=q,
+                execute_function=execute,
+                executor_kwargs={
+                    "cores": 1,
+                    "cwd": None,
+                    "cache_directory": os.path.join(tmp, "cache"),
+                },
+                terminate_function=lambda **kwargs: terminated_lst.append(kwargs),
+                backend="slurm",
+            )
+            # both tasks are submitted, no job is terminated before the second submission
+            self.assertEqual(terminated_before_lst, [0, 0])
+
     def test_submit_with_positional_and_keyword_args(self):
         with FileTaskScheduler(execute_function=subprocess_execute) as exe:
             fs1 = exe.submit(my_funct, 1, b=2)
