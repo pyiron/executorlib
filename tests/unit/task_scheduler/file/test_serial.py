@@ -24,6 +24,11 @@ def my_funct(a, b):
     return a + b
 
 
+def my_funct_with_sleep(a, b):
+    sleep(1)
+    return a + b
+
+
 def list_files_in_working_directory():
     return os.listdir(os.getcwd())
 
@@ -96,6 +101,35 @@ class TestCacheExecutorSerial(unittest.TestCase):
             self.assertEqual(fs3.result(timeout=15), 4)
             self.assertEqual(fs1.result(timeout=15), 3)
             self.assertEqual(fs2.result(timeout=15), 3)
+
+    def test_cancel_one_of_multiple_duplicate_tasks(self):
+        for ind in range(3):
+            with self.subTest(cancelled=ind), FileTaskScheduler(
+                execute_function=subprocess_execute,
+                terminate_function=subprocess_terminate,
+            ) as exe:
+                fs_lst = [
+                    exe.submit(my_funct_with_sleep, ind, b=2) for _ in range(3)
+                ]
+                sleep(0.3)
+                self.assertTrue(fs_lst.pop(ind).cancel())
+                for fs in fs_lst:
+                    self.assertEqual(fs.result(timeout=15), ind + 2)
+                self.assertEqual(exe.submit(my_funct, 1, b=2).result(timeout=15), 3)
+
+    def test_shutdown_cancels_duplicate_tasks(self):
+        for wait in [True, False]:
+            with self.subTest(wait=wait):
+                exe = FileTaskScheduler(
+                    execute_function=subprocess_execute,
+                    terminate_function=subprocess_terminate,
+                )
+                fs_lst = [
+                    exe.submit(my_funct_with_sleep, 5, b=2) for _ in range(3)
+                ]
+                sleep(0.3)
+                exe.shutdown(wait=wait, cancel_futures=True)
+                self.assertTrue(all(fs.cancelled() for fs in fs_lst))
 
     def test_submit_with_positional_and_keyword_args(self):
         with FileTaskScheduler(execute_function=subprocess_execute) as exe:

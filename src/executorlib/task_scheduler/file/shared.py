@@ -140,6 +140,9 @@ def execute_tasks_h5(
                     cache_key=cache_key,
                 )
                 data_dict["error_log_file"] = error_log_file
+                _replace_cancelled_futures(
+                    memory_dict=memory_dict, duplicate_dict=duplicate_dict
+                )
                 if task_key in memory_dict and memory_dict[task_key].done():
                     # The previous task with the same key already finished, but was not yet
                     # removed by _refresh_memory_dict(). Handle the new task like a new
@@ -331,11 +334,30 @@ def _remove_finished_task(
     status_check_dict.pop(task_key, None)
 
 
+def _replace_cancelled_futures(memory_dict: dict, duplicate_dict: dict) -> None:
+    """
+    Replace cancelled future objects by a duplicate which is still waiting for the same task, so the task is neither
+    terminated nor forgotten while its result is still needed.
+
+    Args:
+        memory_dict (dict): The dictionary mapping task keys to their associated future objects, updated in place.
+        duplicate_dict (dict): The dictionary mapping task keys to their associated duplicate future objects, updated
+            in place.
+    """
+    for task_key in [k for k in duplicate_dict if k in memory_dict]:
+        if memory_dict[task_key].cancelled():
+            active_lst = [f for f in duplicate_dict.pop(task_key) if not f.cancelled()]
+            if len(active_lst) > 0:
+                memory_dict[task_key] = active_lst[0]
+            if len(active_lst) > 1:
+                duplicate_dict[task_key] = active_lst[1:]
+
+
 def _update_future(
     future_obj: Future, exec_flag: bool, no_error_flag: bool, result: Any
 ) -> None:
     """
-    Update the future object with the result of the task execution.
+    Update the future object with the result of the task execution, unless the user already cancelled it.
 
     Args:
         future_obj (Future): The future object to be updated.
@@ -343,10 +365,11 @@ def _update_future(
         no_error_flag (bool): Flag indicating whether the task execution resulted in an error.
         result (Any): The result of the task execution.
     """
-    if exec_flag and no_error_flag:
-        future_obj.set_result(result)
-    elif exec_flag:
-        future_obj.set_exception(result)
+    if exec_flag and future_obj.set_running_or_notify_cancel():
+        if no_error_flag:
+            future_obj.set_result(result)
+        else:
+            future_obj.set_exception(result)
 
 
 def _convert_args_and_kwargs(
@@ -471,6 +494,10 @@ def _refresh_memory_dict(
     Returns:
         dict: Updated memory dictionary
     """
+    if duplicate_dict is not None:
+        _replace_cancelled_futures(
+            memory_dict=memory_dict, duplicate_dict=duplicate_dict
+        )
     cancelled_lst = [
         key for key, value in memory_dict.items() if value.done() and value.cancelled()
     ]
@@ -560,15 +587,19 @@ def _get_task_input(
     return task_resource_dict, cache_key, cache_directory, error_log_file
 
 
-def _cancel_futures(future_dict: dict):
+def _cancel_futures(future_dict: dict, duplicate_dict: dict | None = None):
     """
-    Cancel all pending futures in the dictionary.
+    Cancel all pending futures in the dictionaries.
 
     Args:
         future_dict (dict): Mapping of task keys to Future objects. Already-done futures are
             skipped; pending ones are cancelled.
+        duplicate_dict (dict): Mapping of task keys to lists of duplicate Future objects.
     """
-    for value in future_dict.values():
+    future_lst = list(future_dict.values())
+    for duplicate_lst in (duplicate_dict or {}).values():
+        future_lst += duplicate_lst
+    for value in future_lst:
         if not value.done():
             value.cancel()
 
@@ -628,9 +659,7 @@ def _shutdown_executor(
                 refresh_rate=refresh_rate,
             )
     elif wait and cancel_futures:
-        for value in memory_dict.values():
-            if not value.done():
-                value.cancel()
+        _cancel_futures(future_dict=memory_dict, duplicate_dict=duplicate_dict)
         while len(memory_dict) > 0:
             memory_dict = _refresh_memory_dict(
                 memory_dict=memory_dict,
@@ -651,7 +680,7 @@ def _shutdown_executor(
             pysqa_config_directory=pysqa_config_directory,
             backend=backend,
         )
-        _cancel_futures(future_dict=memory_dict)
+        _cancel_futures(future_dict=memory_dict, duplicate_dict=duplicate_dict)
     else:  # wait is False and cancel_futures is False
         memory_dict = _refresh_memory_dict(
             memory_dict=memory_dict,
@@ -667,4 +696,4 @@ def _shutdown_executor(
         )
         # The future objects are detached so mark them as cancelled even though the processes are
         # not terminated. This is to prevent the main process from waiting indefinitely for the results.
-        _cancel_futures(future_dict=memory_dict)
+        _cancel_futures(future_dict=memory_dict, duplicate_dict=duplicate_dict)
