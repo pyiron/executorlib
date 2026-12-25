@@ -215,6 +215,8 @@ class TestCacheExecutorSerial(unittest.TestCase):
             )
             self.assertEqual(first_running_lst, [False])
             self.assertEqual(fs2.result(timeout=15), 9)
+            # Windows cannot delete the directory while the process is running in it
+            process_lst[-1].wait(timeout=15)
 
     def test_submit_with_positional_and_keyword_args(self):
         with FileTaskScheduler(execute_function=subprocess_execute) as exe:
