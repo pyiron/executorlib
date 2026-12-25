@@ -325,7 +325,8 @@ def _execute_multiple_tasks(
             elif "fn" in task_dict and "future" in task_dict:
                 f = task_dict.pop("future")
                 if interface_initialization_exception is not None:
-                    f.set_exception(exception=interface_initialization_exception)
+                    if f.set_running_or_notify_cancel():
+                        f.set_exception(exception=interface_initialization_exception)
                 else:
                     # The interface failed during the execution
                     interface.status = execute_task_dict(
@@ -378,9 +379,12 @@ def _drain_dead_worker(
                 task_done(future_queue=future_queue)
             else:
                 f = task_dict.pop("future")
-                f.set_exception(
-                    ExecutorlibSocketError("SocketInterface crashed during execution.")
-                )
+                if f.set_running_or_notify_cancel():
+                    f.set_exception(
+                        ExecutorlibSocketError(
+                            "SocketInterface crashed during execution."
+                        )
+                    )
                 task_done(future_queue=future_queue)
 
 
