@@ -140,10 +140,20 @@ def execute_tasks_h5(
                     cache_key=cache_key,
                 )
                 data_dict["error_log_file"] = error_log_file
-                _replace_cancelled_futures(
-                    memory_dict=memory_dict, duplicate_dict=duplicate_dict
+                _replace_cancelled_future(
+                    task_key=task_key,
+                    memory_dict=memory_dict,
+                    duplicate_dict=duplicate_dict,
                 )
                 if task_key in memory_dict and memory_dict[task_key].done():
+                    if memory_dict[task_key].cancelled() and task_key in process_dict:
+                        # Without its entry the process could no longer be terminated.
+                        _cancel_processes(
+                            process_dict={task_key: process_dict[task_key]},
+                            terminate_function=terminate_function,
+                            pysqa_config_directory=pysqa_config_directory,
+                            backend=backend,
+                        )
                     # The previous task with the same key already finished, but was not yet
                     # removed by _refresh_memory_dict(). Handle the new task like a new
                     # submission, rather than as a duplicate which is never resolved.
@@ -334,23 +344,29 @@ def _remove_finished_task(
     status_check_dict.pop(task_key, None)
 
 
-def _replace_cancelled_futures(memory_dict: dict, duplicate_dict: dict) -> None:
+def _replace_cancelled_future(
+    task_key: str, memory_dict: dict, duplicate_dict: dict
+) -> None:
     """
-    Replace cancelled future objects by a duplicate which is still waiting for the same task, so the task is neither
+    Replace a cancelled future object by a duplicate which is still waiting for the same task, so the task is neither
     terminated nor forgotten while its result is still needed.
 
     Args:
+        task_key (str): The key of the task.
         memory_dict (dict): The dictionary mapping task keys to their associated future objects, updated in place.
         duplicate_dict (dict): The dictionary mapping task keys to their associated duplicate future objects, updated
             in place.
     """
-    for task_key in [k for k in duplicate_dict if k in memory_dict]:
-        if memory_dict[task_key].cancelled():
-            active_lst = [f for f in duplicate_dict.pop(task_key) if not f.cancelled()]
-            if len(active_lst) > 0:
-                memory_dict[task_key] = active_lst[0]
-            if len(active_lst) > 1:
-                duplicate_dict[task_key] = active_lst[1:]
+    if (
+        task_key in duplicate_dict
+        and task_key in memory_dict
+        and memory_dict[task_key].cancelled()
+    ):
+        active_lst = [f for f in duplicate_dict.pop(task_key) if not f.cancelled()]
+        if len(active_lst) > 0:
+            memory_dict[task_key] = active_lst[0]
+        if len(active_lst) > 1:
+            duplicate_dict[task_key] = active_lst[1:]
 
 
 def _update_future(
@@ -494,12 +510,18 @@ def _refresh_memory_dict(
     Returns:
         dict: Updated memory dictionary
     """
-    if duplicate_dict is not None:
-        _replace_cancelled_futures(
-            memory_dict=memory_dict, duplicate_dict=duplicate_dict
+    if duplicate_dict is None:
+        duplicate_dict = {}
+    for key in list(duplicate_dict):
+        _replace_cancelled_future(
+            task_key=key, memory_dict=memory_dict, duplicate_dict=duplicate_dict
         )
+    # The user can cancel a future at any time, also after the loop above. Such a task is
+    # kept until the next refresh, as long as duplicates are waiting for it.
     cancelled_lst = [
-        key for key, value in memory_dict.items() if value.done() and value.cancelled()
+        key
+        for key, value in memory_dict.items()
+        if value.cancelled() and key not in duplicate_dict
     ]
     _cancel_processes(
         process_dict={k: v for k, v in process_dict.items() if k in cancelled_lst},
@@ -523,7 +545,7 @@ def _refresh_memory_dict(
             duplicate_dict=duplicate_dict,
         )
         for key, value in memory_dict.items()
-        if not value.done()
+        if key not in cancelled_lst and (value.cancelled() or not value.done())
     }
     if len(memory_updated_dict) == len(memory_dict):
         sleep(refresh_rate)
