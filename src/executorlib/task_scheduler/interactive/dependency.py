@@ -9,6 +9,7 @@ from executorlib.standalone.batched import batched_futures
 from executorlib.standalone.interactive.arguments import (
     check_exception_was_raised,
     check_list_of_futures_is_done,
+    get_exception,
     get_exception_lst,
     get_future_objects_from_input,
     update_futures_in_input,
@@ -307,13 +308,12 @@ def _execute_tasks_with_dependencies(
             exception_lst = get_exception_lst(future_lst=future_lst)
             if not check_exception_was_raised(future_obj=task_dict["future"]):
                 if len(exception_lst) > 0:
-                    task_dict["future"].set_exception(exception_lst[0])
+                    _set_exception(
+                        future_obj=task_dict["future"], exception=exception_lst[0]
+                    )
                 elif len(future_lst) == 0 or ready_flag:
                     # No future objects are used in the input or all future objects are already done
-                    task_dict["args"], task_dict["kwargs"] = update_futures_in_input(
-                        args=task_dict["args"], kwargs=task_dict["kwargs"]
-                    )
-                    executor_queue.put(task_dict)
+                    _submit_task(task_dict=task_dict, executor_queue=executor_queue)
                 else:  # Otherwise add the function to the wait list
                     task_dict["future_lst"] = future_lst
                     future_dependency_lst.append(task_dict)
@@ -350,15 +350,14 @@ def _handle_future_dependencies(
     for task_wait_dict in future_dependency_lst:
         exception_lst = get_exception_lst(future_lst=task_wait_dict["future_lst"])
         if len(exception_lst) > 0 and task_wait_dict["fn"] != "batched":
-            task_wait_dict["future"].set_exception(exception_lst[0])
+            _set_exception(
+                future_obj=task_wait_dict["future"], exception=exception_lst[0]
+            )
         elif task_wait_dict["fn"] != "batched" and all(
             future.done() for future in task_wait_dict["future_lst"]
         ):
             del task_wait_dict["future_lst"]
-            task_wait_dict["args"], task_wait_dict["kwargs"] = update_futures_in_input(
-                args=task_wait_dict["args"], kwargs=task_wait_dict["kwargs"]
-            )
-            executor_queue.put(task_wait_dict)
+            _submit_task(task_dict=task_wait_dict, executor_queue=executor_queue)
         elif task_wait_dict["fn"] == "batched" and all(
             future.done() for future in task_wait_dict["kwargs"]["skip_lst"]
         ):
@@ -369,14 +368,51 @@ def _handle_future_dependencies(
             )
             if success and len(done_lst) == 0:
                 wait_tmp_lst.append(task_wait_dict)
+            elif not task_wait_dict["future"].set_running_or_notify_cancel():
+                # The batch was cancelled, leave its futures to the following batches
+                task_wait_dict["future_skip"].set_result([])
             elif success and len(done_lst) > 0:
                 task_wait_dict["future"].set_result([f.result() for f in done_lst])
                 task_wait_dict["future_skip"].set_result([id(f) for f in done_lst])
             else:
-                task_wait_dict["future"].set_exception(done_lst[0].exception())
+                task_wait_dict["future"].set_exception(
+                    get_exception(future_obj=done_lst[0])
+                )
                 task_wait_dict["future_skip"].set_result([id(f) for f in done_lst])
         else:
             wait_tmp_lst.append(task_wait_dict)
     if len(future_dependency_lst) == len(wait_tmp_lst):
         sleep(refresh_rate)
     return wait_tmp_lst
+
+
+def _submit_task(task_dict: dict, executor_queue: queue.Queue) -> None:
+    """
+    Replace the future objects in the input of the task by their results and submit the task to the executor. If the
+    results cannot be accessed, for example because the key selected with get_item_from_future() does not exist, the
+    exception is set on the future object of the task, rather than being raised in the scheduler thread.
+
+    Args:
+        task_dict (dict): Task with all future objects in the input being done
+        executor_queue (Queue): Queue of the internal executor
+    """
+    try:
+        task_dict["args"], task_dict["kwargs"] = update_futures_in_input(
+            args=task_dict["args"], kwargs=task_dict["kwargs"]
+        )
+    except Exception as error:
+        _set_exception(future_obj=task_dict["future"], exception=error)
+    else:
+        executor_queue.put(task_dict)
+
+
+def _set_exception(future_obj: Future, exception: BaseException) -> None:
+    """
+    Set the exception on the future object of a waiting task, unless the user already cancelled the future object.
+
+    Args:
+        future_obj (Future): Future object of the waiting task
+        exception (BaseException): Exception to set
+    """
+    if future_obj.set_running_or_notify_cancel():
+        future_obj.set_exception(exception)

@@ -3,6 +3,7 @@ import os
 from queue import Queue
 import shutil
 import unittest
+from tempfile import TemporaryDirectory
 from threading import Thread
 from time import sleep
 
@@ -12,7 +13,7 @@ try:
         subprocess_terminate,
     )
     from executorlib.task_scheduler.file.task_scheduler import FileTaskScheduler, create_file_executor
-    from executorlib.task_scheduler.file.shared import execute_tasks_h5, _convert_args_and_kwargs
+    from executorlib.task_scheduler.file.shared import execute_tasks_h5, _convert_args_and_kwargs, _refresh_memory_dict
     from executorlib.standalone.select import FutureSelector
 
     skip_h5py_test = False
@@ -21,6 +22,12 @@ except ImportError:
 
 
 def my_funct(a, b):
+    return a + b
+
+
+def my_funct_wait_for_file(a, b, file_name):
+    while not os.path.exists(file_name):
+        sleep(0.05)
     return a + b
 
 
@@ -96,6 +103,157 @@ class TestCacheExecutorSerial(unittest.TestCase):
             self.assertEqual(fs3.result(timeout=15), 4)
             self.assertEqual(fs1.result(timeout=15), 3)
             self.assertEqual(fs2.result(timeout=15), 3)
+
+    def test_cancel_one_of_multiple_duplicate_tasks(self):
+        for ind in range(3):
+            with self.subTest(cancelled=ind), TemporaryDirectory() as tmp:
+                gate = os.path.join(tmp, "gate")
+                with FileTaskScheduler(
+                    execute_function=subprocess_execute,
+                    terminate_function=subprocess_terminate,
+                ) as exe:
+                    fs_lst = [
+                        exe.submit(my_funct_wait_for_file, ind, b=2, file_name=gate)
+                        for _ in range(3)
+                    ]
+                    exe._future_queue.join()
+                    self.assertTrue(fs_lst.pop(ind).cancel())
+                    with open(gate, "w"):
+                        pass
+                    for fs in fs_lst:
+                        self.assertEqual(fs.result(timeout=15), ind + 2)
+                    self.assertEqual(
+                        exe.submit(my_funct, 1, b=2).result(timeout=15), 3
+                    )
+
+    def test_shutdown_cancels_duplicate_tasks(self):
+        for wait in [True, False]:
+            with self.subTest(wait=wait), TemporaryDirectory() as tmp:
+                gate = os.path.join(tmp, "gate")
+                exe = FileTaskScheduler(
+                    execute_function=subprocess_execute,
+                    terminate_function=subprocess_terminate,
+                )
+                fs_lst = [
+                    exe.submit(my_funct_wait_for_file, 5, b=2, file_name=gate)
+                    for _ in range(3)
+                ]
+                exe._future_queue.join()
+                exe.shutdown(wait=wait, cancel_futures=True)
+                with open(gate, "w"):
+                    pass
+                self.assertTrue(all(fs.cancelled() for fs in fs_lst))
+
+    def test_refresh_keeps_task_cancelled_during_refresh(self):
+        class CancelledLate(Future):
+            """Cancelled by the user right after the scheduler checked it."""
+
+            def cancelled(self):
+                result = super().cancelled()
+                self.cancel()
+                return result
+
+        with TemporaryDirectory() as tmp:
+            primary, duplicate, terminated = CancelledLate(), Future(), []
+            arg_dict = {
+                "cache_dir_dict": {"key": tmp},
+                "process_dict": {"key": 1},
+                "duplicate_dict": {"key": [duplicate]},
+                "terminate_function": lambda **kwargs: terminated.append(kwargs),
+                "backend": "slurm",
+            }
+            memory_dict = _refresh_memory_dict(memory_dict={"key": primary}, **arg_dict)
+            self.assertTrue(primary.cancelled())
+            self.assertEqual(memory_dict, {"key": primary})
+            memory_dict = _refresh_memory_dict(memory_dict=memory_dict, **arg_dict)
+            self.assertEqual(memory_dict, {"key": duplicate})
+            self.assertEqual(terminated, [])
+            duplicate.cancel()
+            self.assertEqual(
+                _refresh_memory_dict(memory_dict=memory_dict, **arg_dict), {}
+            )
+            self.assertEqual(len(terminated), 1)
+
+    def test_resubmit_terminates_cancelled_task(self):
+        process_lst, first_running_lst = [], []
+
+        with TemporaryDirectory() as tmp:
+            gate = os.path.join(tmp, "gate")
+            q = Queue()
+            fs1, fs2 = Future(), Future()
+            for fs in [fs1, fs2]:
+                q.put(
+                    {
+                        "fn": my_funct_wait_for_file,
+                        "args": (7,),
+                        "kwargs": {"b": 2, "file_name": gate},
+                        "future": fs,
+                        "resource_dict": {},
+                    }
+                )
+            q.put({"shutdown": True, "wait": True})
+
+            def execute_and_cancel(*args, **kwargs):
+                process_lst.append(subprocess_execute(*args, **kwargs))
+                if len(process_lst) == 1:
+                    fs1.cancel()
+                else:
+                    first_running_lst.append(process_lst[0].poll() is None)
+                    with open(gate, "w"):
+                        pass
+                return process_lst[-1]
+
+            execute_tasks_h5(
+                future_queue=q,
+                execute_function=execute_and_cancel,
+                executor_kwargs={
+                    "cores": 1,
+                    "cwd": None,
+                    "cache_directory": os.path.join(tmp, "cache"),
+                },
+                terminate_function=subprocess_terminate,
+            )
+            self.assertEqual(first_running_lst, [False])
+            self.assertEqual(fs2.result(timeout=15), 9)
+            # Windows cannot delete the directory while the process is running in it
+            process_lst[-1].wait(timeout=15)
+
+    def test_resubmit_does_not_terminate_cancelled_queue_job(self):
+        terminated_lst, terminated_before_lst = [], []
+
+        with TemporaryDirectory() as tmp:
+            q = Queue()
+            fs1, fs2 = Future(), Future()
+
+            def execute(*args, **kwargs):
+                terminated_before_lst.append(len(terminated_lst))
+                fs1.cancel()
+                return 1
+
+            for fs in [fs1, fs2]:
+                q.put(
+                    {
+                        "fn": my_funct,
+                        "args": (7,),
+                        "kwargs": {"b": 2},
+                        "future": fs,
+                        "resource_dict": {},
+                    }
+                )
+            q.put({"shutdown": True, "wait": False, "cancel_futures": True})
+            execute_tasks_h5(
+                future_queue=q,
+                execute_function=execute,
+                executor_kwargs={
+                    "cores": 1,
+                    "cwd": None,
+                    "cache_directory": os.path.join(tmp, "cache"),
+                },
+                terminate_function=lambda **kwargs: terminated_lst.append(kwargs),
+                backend="slurm",
+            )
+            # both tasks are submitted, no job is terminated before the second submission
+            self.assertEqual(terminated_before_lst, [0, 0])
 
     def test_submit_with_positional_and_keyword_args(self):
         with FileTaskScheduler(execute_function=subprocess_execute) as exe:
