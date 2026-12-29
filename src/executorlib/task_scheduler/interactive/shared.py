@@ -146,7 +146,16 @@ def _execute_task_with_cache(
         future_obj.set_exception(exception=serialize_exception)
     else:
         file_name = os.path.abspath(os.path.join(cache_directory, task_key + "_o.h5"))
-        if file_name not in get_cache_files(cache_directory=cache_directory):
+        exec_flag = False
+        if file_name in get_cache_files(cache_directory=cache_directory):
+            try:
+                exec_flag, no_error_flag, result = get_output(file_name=file_name)
+            except Exception as e:
+                # Fail only the current task, never the worker thread, e.g. when the
+                # cache file is damaged.
+                future_obj.set_exception(exception=e)
+                return True
+        if not exec_flag:
             time_start = time.time()
             try:
                 output = interface.send_and_receive_dict(input_dict=task_dict)
@@ -156,13 +165,18 @@ def _execute_task_with_cache(
             if "result" in output:
                 data_dict["output"] = output["result"]
                 data_dict["runtime"] = time.time() - time_start
-                dump(file_name=file_name, data_dict=data_dict)
-                future_obj.set_result(output["result"])
+                try:
+                    dump(file_name=file_name, data_dict=data_dict)
+                except Exception as e:
+                    future_obj.set_exception(exception=e)
+                else:
+                    future_obj.set_result(output["result"])
             elif isinstance(output["error"], ExecutorlibSocketError):
                 return False
             else:
                 future_obj.set_exception(exception=output["error"])
-        else:
-            _, _, result = get_output(file_name=file_name)
+        elif no_error_flag:
             future_obj.set_result(result)
+        else:
+            future_obj.set_exception(exception=result)
     return True
