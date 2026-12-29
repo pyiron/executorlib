@@ -1,6 +1,7 @@
 import contextlib
 import os
 import queue
+import subprocess
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Future
 from time import sleep
@@ -252,7 +253,7 @@ def _check_task_output(
     task_key: str,
     future_obj: Future,
     cache_directory: str,
-    queue_id: int | None = None,
+    queue_id: int | subprocess.Popen | None = None,
     pysqa_config_directory: str | None = None,
     backend: str | None = None,
     validate_function: Callable | None = None,
@@ -271,7 +272,8 @@ def _check_task_output(
         task_key (str): The key of the task.
         future_obj (Future): The future object associated with the task.
         cache_directory (str): The directory where the HDF5 files are stored.
-        queue_id (int, optional): The queuing system ID of the task, if submitted via pysqa.
+        queue_id (int, subprocess.Popen, optional): The queuing system ID of the task, if submitted via pysqa,
+            or the process, if executed as subprocess.
         pysqa_config_directory (str, optional): path to the pysqa config directory.
         backend (str, optional): name of the backend used to spawn tasks ["slurm", "flux"].
         status_check_dict (dict): Dictionary tracking when each task's job status was last queried,
@@ -282,7 +284,19 @@ def _check_task_output(
 
     """
     file_name = os.path.join(cache_directory, task_key + "_o.h5")
-    if not os.path.exists(file_name):
+    # Check the process before the file: the output file is written before the process exits, so a
+    # process which already exited without an output file is never going to write one.
+    exit_code = queue_id.poll() if isinstance(queue_id, subprocess.Popen) else None
+    if not os.path.exists(file_name) and exit_code is not None:
+        exec_flag, no_error_flag, result = (
+            True,
+            False,
+            RuntimeError(
+                f"executorlib: subprocess for task {task_key} terminated with exit code "
+                f"{exit_code} without producing output."
+            ),
+        )
+    elif not os.path.exists(file_name):
         if (
             backend is None
             or queue_id is None
