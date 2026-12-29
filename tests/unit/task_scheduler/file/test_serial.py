@@ -35,6 +35,10 @@ def list_files_in_working_directory():
     return os.listdir(os.getcwd())
 
 
+def exit_without_output():
+    os._exit(1)
+
+
 def get_error(a):
     raise ValueError(a)
 
@@ -55,6 +59,12 @@ def use_unpicklable_global(a):
     skip_h5py_test, "h5py is not installed, so the h5py tests are skipped."
 )
 class TestCacheExecutorSerial(unittest.TestCase):
+    def test_process_exit_without_output(self):
+        with FileTaskScheduler(execute_function=subprocess_execute) as exe:
+            future = exe.submit(exit_without_output)
+            with self.assertRaisesRegex(RuntimeError, "without producing output"):
+                future.result(timeout=60)
+
     def test_submit_dependency_on_failed_task(self):
         for resource_dict in [{"cache_key": "bad_dependency"}, {}]:
             with self.subTest(resource_dict=resource_dict):
