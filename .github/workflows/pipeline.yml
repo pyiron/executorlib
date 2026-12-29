@@ -9,6 +9,13 @@ on:
     paths-ignore:
       - 'docs/**'
 
+# Some GitHub-hosted runners expose an Azure RDMA device (mana_0) which UCX fails to open, so MPI fails to start.
+# All ranks run on a single node, so restrict UCX (MPICH) to shared memory and TCP and keep OpenMPI off UCX.
+env:
+  UCX_TLS: "self,sm,tcp"
+  OMPI_MCA_pml: "ob1"
+  OMPI_MCA_osc: "^ucx"
+
 jobs:
   black:
     runs-on: ubuntu-latest
