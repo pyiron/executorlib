@@ -3,12 +3,13 @@ import time
 import unittest
 from concurrent.futures import Future
 from threading import Event, Lock, Thread
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from executorlib.standalone.interactive.communication import ExecutorlibSocketError
 from executorlib.task_scheduler.interactive.blockallocation import (
     BlockAllocationTaskScheduler,
     _drain_dead_worker,
+    _execute_multiple_tasks,
 )
 
 
@@ -114,3 +115,43 @@ class TestDrainDeadWorker(unittest.TestCase):
         # Task should fail with ExecutorlibSocketError
         with self.assertRaises(ExecutorlibSocketError):
             future.result()
+
+    def test_cancelled_task_does_not_stop_draining(self):
+        future_queue = queue.Queue()
+        future_cancelled, future = Future(), Future()
+        future_cancelled.cancel()
+        future_queue.put({"fn": lambda: 42, "future": future_cancelled})
+        future_queue.put({"fn": lambda: 42, "future": future})
+        future_queue.put({"shutdown": True})
+
+        _drain_dead_worker(
+            future_queue=future_queue, alive_workers=[1], alive_workers_lock=Lock()
+        )
+
+        self.assertTrue(future_cancelled.cancelled())
+        with self.assertRaises(ExecutorlibSocketError):
+            future.result(timeout=1)
+
+
+class TestFailedInitFunction(unittest.TestCase):
+    def test_cancelled_task_does_not_stop_worker(self):
+        interface = Mock(status=True)
+        interface.send_and_receive_dict.return_value = {"error": ValueError("init")}
+        future_queue = queue.Queue()
+        future_cancelled, future = Future(), Future()
+        future_cancelled.cancel()
+        future_queue.put({"fn": lambda: 42, "future": future_cancelled})
+        future_queue.put({"fn": lambda: 42, "future": future})
+        future_queue.put({"shutdown": True, "wait": True})
+
+        with patch(
+            "executorlib.task_scheduler.interactive.blockallocation.interface_bootup",
+            return_value=interface,
+        ):
+            _execute_multiple_tasks(
+                future_queue=future_queue, spawner=Mock(), init_function=lambda: None
+            )
+
+        self.assertTrue(future_cancelled.cancelled())
+        with self.assertRaises(ValueError):
+            future.result(timeout=1)
