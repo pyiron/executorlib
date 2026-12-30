@@ -37,20 +37,20 @@ def get_serializable_error(error: Exception) -> Exception:
     """
     try:
         cloudpickle.loads(cloudpickle.dumps(error))
-    except Exception as reason:
+    except BaseException as reason:  # loading can also raise e.g. SystemExit
         return get_pickling_error(reason=reason, original=error)
     return error
 
 
 def get_pickling_error(
-    reason: Exception, original: Exception | None = None
+    reason: BaseException, original: Exception | None = None
 ) -> pickle.PicklingError:
     """
     Describe why a return value or an exception cannot be serialized. Only text is included, so the returned error can
     always be serialized.
 
     Args:
-        reason (Exception): The error raised during the serialization.
+        reason (BaseException): The error raised during the serialization.
         original (Exception, optional): The exception which cannot be serialized, None for a return value.
 
     Returns:
@@ -67,5 +67,5 @@ def get_pickling_error(
     )
 
 
-def _format_error(error: Exception) -> str:
+def _format_error(error: BaseException) -> str:
     return "".join(traceback.format_exception_only(error)).strip()

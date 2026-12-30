@@ -1,4 +1,5 @@
 import os
+import sys
 import unittest
 from pickle import PicklingError
 from threading import Lock
@@ -16,6 +17,13 @@ class ErrorWithTwoArguments(Exception):
 
     def __init__(self, a, b):
         super().__init__(f"{a} {b}")
+
+
+class ErrorWhichExits(Exception):
+    """Can be pickled, but loading the pickle raises SystemExit."""
+
+    def __reduce__(self):
+        return sys.exit, ()
 
 
 class TestErrorWriter(unittest.TestCase):
@@ -51,6 +59,7 @@ class TestSerializableError(unittest.TestCase):
     def test_not_serializable(self):
         for error, message in [
             (ErrorWithTwoArguments(1, 2), "ErrorWithTwoArguments: 1 2"),
+            (ErrorWhichExits("message"), "ErrorWhichExits: message"),
             (ValueError("message", Lock()), "ValueError: ('message'"),
         ]:
             with self.subTest(error=error):
