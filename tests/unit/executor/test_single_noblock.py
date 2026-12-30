@@ -1,4 +1,6 @@
 import unittest
+from pickle import PicklingError
+from threading import Lock
 from time import sleep
 
 from executorlib import SingleNodeExecutor
@@ -26,6 +28,27 @@ def init_function():
 def exit_funct():
     import sys
     sys.exit()
+
+
+def return_unpicklable():
+    from threading import Lock
+    return Lock()
+
+
+def raise_unpicklable():
+    from threading import Lock
+    raise ValueError("original message", Lock())
+
+
+class ErrorWithTwoArguments(Exception):
+    """Can be pickled, but loading the pickle raises a TypeError."""
+
+    def __init__(self, a, b):
+        super().__init__(f"{a} {b}")
+
+
+def raise_error_with_two_arguments():
+    raise ErrorWithTwoArguments(1, 2)
 
 
 class TestExecutorBackend(unittest.TestCase):
@@ -175,3 +198,37 @@ class TestFunctionCrashes(unittest.TestCase):
             exe.submit(sum, [1, 2, 3])
         with self.assertRaises(RuntimeError):
             exe.map(calc, [1, 2, 3])
+
+
+class TestUnpicklable(unittest.TestCase):
+    def _get_executor(self, **kwargs):
+        # Do not wait during the shutdown, so a failing test does not hang.
+        exe = SingleNodeExecutor(max_workers=1, **kwargs)
+        self.addCleanup(exe.shutdown, wait=False)
+        cloudpickle_register(ind=1)
+        return exe
+
+    def test_worker_survives_unpicklable_output(self):
+        exe = self._get_executor(block_allocation=True)
+        f_result = exe.submit(return_unpicklable)
+        f_error = exe.submit(raise_unpicklable)
+        f_next = exe.submit(calc, 1)
+        self.assertIsInstance(f_result.exception(timeout=30), PicklingError)
+        self.assertIn("lock", str(f_result.exception()))
+        self.assertIsInstance(f_error.exception(timeout=30), PicklingError)
+        self.assertIn("ValueError: ('original message'", str(f_error.exception()))
+        self.assertEqual(f_next.result(timeout=30), 1)
+
+    def test_unpicklable_output_without_block_allocation(self):
+        exe = self._get_executor(block_allocation=False)
+        f = exe.submit(return_unpicklable)
+        self.assertIsInstance(f.exception(timeout=30), PicklingError)
+
+    def test_init_function_cannot_be_transferred(self):
+        lock = Lock()
+        for funct in [lambda: {"a": lock}, raise_error_with_two_arguments]:
+            with self.subTest(funct=funct.__name__):
+                exe = self._get_executor(block_allocation=True, init_function=funct)
+                fs = [exe.submit(calc, i) for i in range(2)]
+                for f in fs:
+                    self.assertIsInstance(f.exception(timeout=30), TypeError)

@@ -394,9 +394,14 @@ def _set_init_function(
 ) -> Exception | None:
     interface_initialization_exception = None
     if init_function is not None and interface.status:
-        output = interface.send_and_receive_dict(
-            input_dict={"init": True, "fn": init_function, "args": (), "kwargs": {}}
-        )
+        try:
+            output = interface.send_and_receive_dict(
+                input_dict={"init": True, "fn": init_function, "args": (), "kwargs": {}}
+            )
+        except Exception as error:
+            # Fail the submitted tasks, never the worker thread, e.g. when the
+            # init_function cannot be serialized.
+            return error
         if "error" in output:
             interface_initialization_exception = output["error"]
     return interface_initialization_exception
