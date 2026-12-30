@@ -327,3 +327,22 @@ class TestSelectExecutorPlot(unittest.TestCase):
             f2 = exe.submit(echo, get_item_from_future(future=f, key="b"))
             self.assertIsNone(f1.result())
             self.assertIsNone(f2.result())
+
+    def test_batched(self):
+        with SingleNodeExecutor(plot_dependency_graph=True) as exe:
+            future_first_lst = [exe.submit(echo, i) for i in range(10)]
+            future_second_lst = exe.batched(future_first_lst, n=3)
+            future_third_lst = [exe.submit(sum, f) for f in future_second_lst]
+            self.assertEqual(len(future_second_lst), 4)
+            for f in future_second_lst + future_third_lst:
+                self.assertTrue(f.done())
+                self.assertIsNone(f.result())
+            self.assertEqual(len(exe._task_scheduler._task_hash_dict), 15)
+            nodes, edges = generate_nodes_and_edges_for_plotting(
+                task_hash_dict=exe._task_scheduler._task_hash_dict,
+                future_hash_inverse_dict={
+                    v: k for k, v in exe._task_scheduler._future_hash_dict.items()
+                },
+            )
+            self.assertEqual(len(nodes), 26)
+            self.assertEqual(len(edges), 26)

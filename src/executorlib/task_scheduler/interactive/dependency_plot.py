@@ -41,13 +41,20 @@ def generate_nodes_and_edges_for_plotting(
             label (str, optional): Label for the edge. Defaults to "".
         """
         if isinstance(arg, FutureSelector):
+            selectors = [str(arg._selector)]
+            base_future = arg._future
+            while isinstance(base_future, FutureSelector):
+                selectors.append(str(base_future._selector))
+                base_future = base_future._future
+            selectors.reverse()
+            start_label = ".".join(selectors)
             edge_lst.append(
                 {
-                    "start": hash_id_dict[future_hash_inverse_dict[arg._future]],
+                    "start": hash_id_dict[future_hash_inverse_dict[base_future]],
                     "end": link_to,
-                    "label": label + str(arg._selector),
+                    "label": label + start_label,
                     "end_label": label,
-                    "start_label": str(arg._selector),
+                    "start_label": start_label,
                 }
             )
         elif isinstance(arg, Future):
@@ -160,7 +167,10 @@ def generate_task_hash_for_plotting(task_dict: dict, future_hash_dict: dict) -> 
                 obj_dict = {
                     "args": (),
                     "kwargs": {
-                        "future": future_hash_inverse_dict[arg._future],
+                        "future": convert_arg(
+                            arg=arg._future,
+                            future_hash_inverse_dict=future_hash_inverse_dict,
+                        ),
                         "selector": arg._selector,
                     },
                 }

@@ -5,7 +5,7 @@ from threading import Thread
 from time import sleep
 from typing import Any
 
-from executorlib.standalone.batched import batched_futures
+from executorlib.standalone.batched import batched, batched_futures
 from executorlib.standalone.interactive.arguments import (
     check_exception_was_raised,
     check_list_of_futures_is_done,
@@ -14,6 +14,7 @@ from executorlib.standalone.interactive.arguments import (
     get_future_objects_from_input,
     update_futures_in_input,
 )
+from executorlib.standalone.select import split_future
 from executorlib.task_scheduler.base import TaskSchedulerBase, validate_resource_dict
 from executorlib.task_scheduler.interactive.dependency_plot import (
     export_dependency_graph_function,
@@ -176,25 +177,47 @@ class DependencyTaskScheduler(TaskSchedulerBase):
         Returns:
             list[Future]: list of future objects one for each batch
         """
-        skip_lst: list[Future] = []
+        num_batches = len(iterable) // n + (1 if len(iterable) % n > 0 else 0)
         future_lst: list[Future] = []
-        for _ in range(len(iterable) // n + (1 if len(iterable) % n > 0 else 0)):
-            f: Future = Future()
-            f_skip: Future = Future()
-            if self._future_queue is not None:
-                self._future_queue.put(
-                    {
-                        "fn": "batched",
-                        "args": (),
-                        "kwargs": {"lst": iterable, "n": n, "skip_lst": skip_lst},
-                        "future": f,
-                        "future_lst": iterable,
-                        "future_skip": f_skip,
-                        "resource_dict": {},
-                    }
-                )
-            skip_lst = skip_lst.copy() + [f_skip]  # be careful
-            future_lst.append(f)
+        if not self._generate_dependency_graph:
+            skip_lst: list[Future] = []
+            for _ in range(num_batches):
+                f: Future = Future()
+                f_skip: Future = Future()
+                if self._future_queue is not None:
+                    self._future_queue.put(
+                        {
+                            "fn": "batched",
+                            "args": (),
+                            "kwargs": {"lst": iterable, "n": n, "skip_lst": skip_lst},
+                            "future": f,
+                            "future_lst": iterable,
+                            "future_skip": f_skip,
+                            "resource_dict": {},
+                        }
+                    )
+                skip_lst = skip_lst.copy() + [f_skip]  # be careful
+                future_lst.append(f)
+        elif num_batches > 0:
+            batched_future: Future = Future()
+            batched_future.set_result(None)
+            task_dict = {
+                "fn": batched,
+                "args": (),
+                "kwargs": {"iterable": list(iterable), "n": n},
+                "future": batched_future,
+                "resource_dict": {},
+            }
+            task_hash = generate_task_hash_for_plotting(
+                task_dict=task_dict,
+                future_hash_dict=self._future_hash_dict,
+            )
+            if task_hash in self._future_hash_dict:
+                batched_future = self._future_hash_dict[task_hash]
+            else:
+                self._future_hash_dict[task_hash] = batched_future
+                self._task_hash_dict[task_hash] = task_dict
+            future_lst.extend(split_future(future=batched_future, n=num_batches))
 
         return future_lst
 
