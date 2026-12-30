@@ -2,6 +2,8 @@ import importlib.util
 import os
 import sys
 import unittest
+from pickle import PicklingError
+from threading import Lock
 from time import sleep
 from typing import Callable, Optional
 
@@ -246,3 +248,21 @@ class TestZMQ(unittest.TestCase):
         self.assertEqual(interface_receive(socket=socket_client), {"message": message})
         interface_shutdown(socket=socket_client, context=context_client)
         interface_shutdown(socket=socket_server, context=context_server)
+
+    def test_interface_send_unpicklable(self):
+        context_server = zmq.Context()
+        socket_server = context_server.socket(zmq.PAIR)
+        port = str(socket_server.bind_to_random_port("tcp://*"))
+        context_client, socket_client = interface_connect(host="localhost", port=port)
+        self.addCleanup(interface_shutdown, socket=socket_server, context=context_server)
+        self.addCleanup(interface_shutdown, socket=socket_client, context=context_client)
+        for result_dict, message in [
+            ({"result": Lock()}, "return value of the function cannot be serialized: TypeError"),
+            ({"error": ValueError("original message", Lock())}, "ValueError: ('original message'"),
+        ]:
+            with self.subTest(result_dict=result_dict):
+                interface_send(socket=socket_client, result_dict=result_dict)
+                self.assertTrue(socket_server.poll(10000))
+                error = interface_receive(socket=socket_server)["error"]
+                self.assertIsInstance(error, PicklingError)
+                self.assertIn(message, str(error))
