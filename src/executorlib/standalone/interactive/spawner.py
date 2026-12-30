@@ -204,7 +204,9 @@ def set_current_directory_in_environment():
     """
     environment = os.environ
     current_path = os.getcwd()
-    if "PYTHONPATH" in environment and current_path not in environment["PYTHONPATH"]:
-        environment["PYTHONPATH"] = os.getcwd() + ":" + environment["PYTHONPATH"]
-    elif "PYTHONPATH" not in environment:
-        environment["PYTHONPATH"] = os.getcwd()
+    if "PYTHONPATH" not in environment:
+        environment["PYTHONPATH"] = current_path
+    elif current_path not in environment["PYTHONPATH"].split(os.pathsep):
+        environment["PYTHONPATH"] = (
+            current_path + os.pathsep + environment["PYTHONPATH"]
+        )
