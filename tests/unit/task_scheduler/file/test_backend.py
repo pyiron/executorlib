@@ -1,5 +1,6 @@
 from concurrent.futures import Future
 import os
+from pickle import PicklingError
 import shutil
 import sys
 import unittest
@@ -46,6 +47,17 @@ def return_list(a, b):
 
 def get_error(a):
     raise ValueError(a)
+
+
+class ErrorWithTwoArguments(Exception):
+    """Can be pickled, but loading the pickle raises a TypeError."""
+
+    def __init__(self, a, b):
+        super().__init__(f"{a} {b}")
+
+
+def get_error_with_two_arguments(a, b):
+    raise ErrorWithTwoArguments(a, b)
 
 
 @unittest.skipIf(
@@ -198,6 +210,23 @@ class TestSharedFunctions(unittest.TestCase):
         )
         self.assertTrue(future_file_obj.done())
         self.assertEqual(future_file_obj.result(), 3)
+
+    def test_execute_function_error_cannot_be_loaded(self):
+        cache_directory = os.path.abspath("executorlib_cache")
+        os.makedirs(cache_directory, exist_ok=True)
+        task_key, data_dict, _ = serialize_funct(
+            fn=get_error_with_two_arguments,
+            fn_args=[1, 2],
+            fn_kwargs={},
+        )
+        file_name = os.path.join(cache_directory, task_key + "_i.h5")
+        dump(file_name=file_name, data_dict=data_dict)
+        backend_execute_task_in_file(file_name=file_name)
+        future_file_obj = FutureItem(
+            file_name=os.path.join(cache_directory, task_key + "_o.h5")
+        )
+        with self.assertRaisesRegex(PicklingError, "ErrorWithTwoArguments: 1 2"):
+            future_file_obj.result()
 
     def test_execute_function_error(self):
         cache_directory = os.path.abspath("executorlib_cache")

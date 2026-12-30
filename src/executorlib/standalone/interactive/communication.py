@@ -1,13 +1,16 @@
 import logging
-import pickle
 import sys
-import traceback
 from collections.abc import Callable
 from socket import gethostname
 from typing import Any
 
 import cloudpickle
 import zmq
+
+from executorlib.standalone.error import (
+    get_pickling_error,
+    get_serializable_error,
+)
 
 
 class ExecutorlibSocketError(RuntimeError):
@@ -266,20 +269,20 @@ def interface_connect(host: str, port: str) -> tuple[zmq.Context, zmq.Socket]:
 
 def interface_send(socket: zmq.Socket | None, result_dict: dict):
     """
-    Send results to a SocketInterface instance. If the result or the error cannot be serialized, a PicklingError is sent
-    instead, so the worker process stays available for the following tasks.
+    Send results to a SocketInterface instance. If the result cannot be serialized or the error cannot be serialized and
+    loaded again, a PicklingError is sent instead, so the worker process stays available for the following tasks.
 
     Args:
         socket (zmq.Socket): socket for the connection
         result_dict (dict): dictionary to be sent, supported keys are result and error.
     """
     if socket is not None:
+        if "error" in result_dict:
+            result_dict = {"error": get_serializable_error(error=result_dict["error"])}
         try:
             data = cloudpickle.dumps(result_dict)
         except Exception as error:
-            data = cloudpickle.dumps(
-                {"error": _get_pickling_error(result_dict=result_dict, error=error)}
-            )
+            data = cloudpickle.dumps({"error": get_pickling_error(reason=error)})
         socket.send(data)
 
 
@@ -310,28 +313,3 @@ def interface_shutdown(socket: zmq.Socket | None, context: zmq.Context | None):
     if socket is not None and context is not None:
         socket.close()
         context.term()
-
-
-def _get_pickling_error(result_dict: dict, error: Exception) -> pickle.PicklingError:
-    """
-    Describe why a result dictionary cannot be serialized. Only text is included, so the returned error can always be
-    serialized.
-
-    Args:
-        result_dict (dict): dictionary which cannot be serialized, supported keys are result and error.
-        error (Exception): exception raised during the serialization
-
-    Returns:
-        pickle.PicklingError: error to be sent instead of the result dictionary
-    """
-    reason = "".join(traceback.format_exception_only(error)).strip()
-    if "error" in result_dict:
-        original = "".join(
-            traceback.format_exception_only(result_dict["error"])
-        ).strip()
-        return pickle.PicklingError(
-            f"The function raised an exception which cannot be serialized ({reason}): {original}"
-        )
-    return pickle.PicklingError(
-        f"The return value of the function cannot be serialized: {reason}"
-    )

@@ -224,11 +224,24 @@ class TestUnpicklable(unittest.TestCase):
         f = exe.submit(return_unpicklable)
         self.assertIsInstance(f.exception(timeout=30), PicklingError)
 
+    def test_exception_cannot_be_loaded(self):
+        for block_allocation in [True, False]:
+            with self.subTest(block_allocation=block_allocation):
+                exe = self._get_executor(block_allocation=block_allocation)
+                f_error = exe.submit(raise_error_with_two_arguments)
+                f_next = exe.submit(calc, 1)
+                self.assertIsInstance(f_error.exception(timeout=30), PicklingError)
+                self.assertIn("ErrorWithTwoArguments: 1 2", str(f_error.exception()))
+                self.assertEqual(f_next.result(timeout=30), 1)
+
     def test_init_function_cannot_be_transferred(self):
         lock = Lock()
-        for funct in [lambda: {"a": lock}, raise_error_with_two_arguments]:
+        for funct, error in [
+            (lambda: {"a": lock}, TypeError),
+            (raise_error_with_two_arguments, PicklingError),
+        ]:
             with self.subTest(funct=funct.__name__):
                 exe = self._get_executor(block_allocation=True, init_function=funct)
                 fs = [exe.submit(calc, i) for i in range(2)]
                 for f in fs:
-                    self.assertIsInstance(f.exception(timeout=30), TypeError)
+                    self.assertIsInstance(f.exception(timeout=30), error)
