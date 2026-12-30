@@ -6,6 +6,7 @@ import shutil
 import os
 from sys import platform
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -561,6 +562,16 @@ class TestEnvManipulation(unittest.TestCase):
         self.assertEqual(env["PYTHONPATH"], os.getcwd())
         env["PYTHONPATH"] = "/my/special/path"
         set_current_directory_in_environment()
-        self.assertEqual(env["PYTHONPATH"], os.getcwd() + ":/my/special/path")
+        self.assertEqual(env["PYTHONPATH"], os.getcwd() + os.pathsep + "/my/special/path")
         if python_path is not None:
             env["PYTHONPATH"] = python_path
+
+    def test_set_current_directory_with_subdirectory_in_python_path(self):
+        sub_directory = os.path.join(os.getcwd(), "src")
+        with patch.dict(os.environ, {"PYTHONPATH": sub_directory}):
+            for _ in range(2):  # the second call does not add the directory again
+                set_current_directory_in_environment()
+                self.assertEqual(
+                    os.environ["PYTHONPATH"].split(os.pathsep),
+                    [os.getcwd(), sub_directory],
+                )
