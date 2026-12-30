@@ -41,13 +41,13 @@ def generate_nodes_and_edges_for_plotting(
             label (str, optional): Label for the edge. Defaults to "".
         """
         if isinstance(arg, FutureSelector):
-            selectors = [str(arg._selector)]
+            raw_selectors = [arg._selector]
             base_future = arg._future
             while isinstance(base_future, FutureSelector):
-                selectors.append(str(base_future._selector))
+                raw_selectors.append(base_future._selector)
                 base_future = base_future._future
-            selectors.reverse()
-            start_label = ".".join(selectors)
+            raw_selectors.reverse()
+            start_label = ".".join(str(selector) for selector in raw_selectors)
             edge_lst.append(
                 {
                     "start": hash_id_dict[future_hash_inverse_dict[base_future]],
@@ -55,6 +55,7 @@ def generate_nodes_and_edges_for_plotting(
                     "label": label + start_label,
                     "end_label": label,
                     "start_label": start_label,
+                    "selectors": tuple(raw_selectors),
                 }
             )
         elif isinstance(arg, Future):
@@ -284,31 +285,114 @@ def export_dependency_graph_function(
                 }
             )
 
-    final_node = {"id": len(pwd_nodes_lst), "type": "output", "name": "result"}
-    pwd_nodes_lst.append(final_node)
-    pwd_edges_lst = [
-        (
+    key_input_id_dict: dict[tuple[type, object], int] = {
+        (type(n["value"]), n["value"]): n["id"]
+        for n in pwd_nodes_lst
+        if n["type"] == "input"
+        and isinstance(n["value"], (int, str, float, bool, type(None)))
+    }
+    selection_node_id_dict: dict[tuple[int, type, object], int] = {}
+
+    def _get_or_create_key_node(selector) -> int:
+        key_token = (type(selector), selector)
+        if key_token not in key_input_id_dict:
+            key_node_id = len(pwd_nodes_lst)
+            pwd_nodes_lst.append(
+                {
+                    "id": key_node_id,
+                    "type": "input",
+                    "value": selector,
+                    "name": "key",
+                }
+            )
+            key_input_id_dict[key_token] = key_node_id
+        return key_input_id_dict[key_token]
+
+    pwd_edges_lst = []
+    for e in edge_lst:
+        if "start_label" not in e and "selectors" not in e:
+            pwd_edges_lst.append(
+                {
+                    "target": e["end"],
+                    "targetPort": e["label"],
+                    "source": e["start"],
+                    "sourcePort": None,
+                }
+            )
+            continue
+
+        selectors = e.get("selectors")
+        if selectors is None:
+            selectors = (e["start_label"],)
+
+        if len(selectors) == 1 and isinstance(selectors[0], str):
+            pwd_edges_lst.append(
+                {
+                    "target": e["end"],
+                    "targetPort": e["end_label"],
+                    "source": e["start"],
+                    "sourcePort": selectors[0],
+                }
+            )
+            continue
+
+        current_source = e["start"]
+        for selector in selectors:
+            sel_token = (current_source, type(selector), selector)
+            if sel_token not in selection_node_id_dict:
+                sel_node_id = len(pwd_nodes_lst)
+                pwd_nodes_lst.append(
+                    {
+                        "id": sel_node_id,
+                        "type": "function",
+                        "value": "python_workflow_definition.executorlib.get_item",
+                    }
+                )
+                key_node_id = _get_or_create_key_node(selector)
+                pwd_edges_lst.append(
+                    {
+                        "target": sel_node_id,
+                        "targetPort": "obj",
+                        "source": current_source,
+                        "sourcePort": None,
+                    }
+                )
+                pwd_edges_lst.append(
+                    {
+                        "target": sel_node_id,
+                        "targetPort": "key",
+                        "source": key_node_id,
+                        "sourcePort": None,
+                    }
+                )
+                selection_node_id_dict[sel_token] = sel_node_id
+            current_source = selection_node_id_dict[sel_token]
+
+        pwd_edges_lst.append(
             {
                 "target": e["end"],
-                "targetPort": e["label"],
-                "source": e["start"],
+                "targetPort": e["end_label"],
+                "source": current_source,
                 "sourcePort": None,
             }
-            if "start_label" not in e
-            else {
-                "target": e["end"],
-                "targetPort": e["end_label"],
-                "source": e["start"],
-                "sourcePort": e["start_label"],
-            }
         )
-        for e in edge_lst
+
+    source_ids = {e["source"] for e in pwd_edges_lst}
+    sink_ids = [
+        n["id"]
+        for n in pwd_nodes_lst
+        if n["type"] == "function" and n["id"] not in source_ids
     ]
+    result_source_id = (
+        max(sink_ids) if sink_ids else max(e["target"] for e in pwd_edges_lst)
+    )
+    final_node = {"id": len(pwd_nodes_lst), "type": "output", "name": "result"}
+    pwd_nodes_lst.append(final_node)
     pwd_edges_lst.append(
         {
             "target": final_node["id"],
             "targetPort": None,
-            "source": max([e["target"] for e in pwd_edges_lst]),
+            "source": result_source_id,
             "sourcePort": None,
         }
     )
