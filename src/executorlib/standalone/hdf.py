@@ -8,6 +8,8 @@ import cloudpickle
 import h5py
 import numpy as np
 
+from executorlib.standalone.serialize import _deterministic_dumps, _deterministic_loads
+
 group_dict = {
     "fn": "function",
     "args": "input_args",
@@ -34,7 +36,7 @@ def dump(file_name: str | None, data_dict: dict) -> None:
         # Serialize all values before opening the file, so a serialization error does
         # not leave an incomplete HDF5 file behind.
         binary_dict = {
-            group_dict[data_key]: cloudpickle.dumps(data_value)
+            group_dict[data_key]: _deterministic_dumps(data_value)[0]
             for data_key, data_value in data_dict.items()
             if data_key in group_dict
         }
@@ -62,36 +64,43 @@ def load(file_name: str) -> dict:
     with h5py.File(file_name, "r") as hdf:
         data_dict = {}
         if "function" in hdf:
-            data_dict["fn"] = cloudpickle.loads(hdf["/function"][()].tobytes())
+            data_dict["fn"] = _deterministic_loads(hdf["/function"][()].tobytes())
         else:
             raise TypeError("Function not found in HDF5 file.")
         if "input_args" in hdf:
-            data_dict["args"] = cloudpickle.loads(hdf["/input_args"][()].tobytes())
+            data_dict["args"] = _deterministic_loads(hdf["/input_args"][()].tobytes())
         else:
             data_dict["args"] = ()
         if "input_kwargs" in hdf:
-            data_dict["kwargs"] = cloudpickle.loads(hdf["/input_kwargs"][()].tobytes())
+            data_dict["kwargs"] = _deterministic_loads(
+                hdf["/input_kwargs"][()].tobytes()
+            )
         else:
             data_dict["kwargs"] = {}
         if "resource_dict" in hdf:
-            data_dict["resource_dict"] = cloudpickle.loads(
+            data_dict["resource_dict"] = _deterministic_loads(
                 hdf["/resource_dict"][()].tobytes()
             )
         else:
             data_dict["resource_dict"] = {}
         if "error_log_file" in hdf:
-            data_dict["error_log_file"] = cloudpickle.loads(
+            data_dict["error_log_file"] = _deterministic_loads(
                 hdf["/error_log_file"][()].tobytes()
             )
         return data_dict
 
 
-def get_output(file_name: str) -> tuple[bool, bool, Any]:
+def get_output(
+    file_name: str,
+    class_tracker_map: dict[str, Any] | None = None,
+) -> tuple[bool, bool, Any]:
     """
     Check if output is available in the HDF5 file
 
     Args:
         file_name (str): file name of the HDF5 file as absolute path
+        class_tracker_map (dict[str, Any], optional): Mapping from deterministic dynamic
+            class tracker IDs to live local classes for preserving type identity on load.
 
     Returns:
         Tuple[bool, bool, object]: boolean flag indicating if output is available and the output object itself
@@ -100,9 +109,23 @@ def get_output(file_name: str) -> tuple[bool, bool, Any]:
     def get_output_helper(file_name: str) -> tuple[bool, bool, Any]:
         with h5py.File(file_name, "r") as hdf:
             if "output" in hdf:
-                return True, True, cloudpickle.loads(hdf["/output"][()].tobytes())
+                return (
+                    True,
+                    True,
+                    _deterministic_loads(
+                        hdf["/output"][()].tobytes(),
+                        class_tracker_map=class_tracker_map,
+                    ),
+                )
             elif "error" in hdf:
-                return True, False, cloudpickle.loads(hdf["/error"][()].tobytes())
+                return (
+                    True,
+                    False,
+                    _deterministic_loads(
+                        hdf["/error"][()].tobytes(),
+                        class_tracker_map=class_tracker_map,
+                    ),
+                )
             else:
                 return False, False, None
 
@@ -237,7 +260,7 @@ def _get_content_of_file(file_name: str) -> dict:
     """
     with h5py.File(file_name, "r") as hdf:
         return {
-            key: cloudpickle.loads(hdf["/" + key][()].tobytes())
+            key: _deterministic_loads(hdf["/" + key][()].tobytes())
             for key in group_dict.values()
             if key in hdf
         }
