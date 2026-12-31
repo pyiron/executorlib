@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import Future
 
-from executorlib.task_scheduler.interactive.dependency import batched_futures
+from executorlib.standalone.batched import batched, batched_futures
 
 
 class TestBatched(unittest.TestCase):
@@ -126,3 +126,10 @@ class TestBatched(unittest.TestCase):
         success, done_lst = batched_futures(lst=lst, n=3, nested_skip_lst=[skip_future])
         self.assertTrue(success)
         self.assertEqual(done_lst, [lst[0], lst[3]])
+
+    def test_batched_helper(self):
+        self.assertEqual(batched([0, 1, 2, 3, 4], n=2), [[0, 1], [2, 3], [4]])
+        self.assertEqual(batched([0, 1, 2, 3], n=2), [[0, 1], [2, 3]])
+        self.assertEqual(batched([0, 1], n=5), [[0, 1]])
+        self.assertEqual(batched([], n=3), [])
+        self.assertEqual(batched((0, 1, 2), n=2), [[0, 1], [2]])

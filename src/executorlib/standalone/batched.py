@@ -1,6 +1,21 @@
 from concurrent.futures import Future
+from typing import Any
 
 from executorlib.standalone.interactive.arguments import get_exception
+
+
+def batched(iterable: list[Any], n: int) -> list[list[Any]]:
+    """
+    Batch items from the iterable into lists of length n. The last batch may be shorter than n.
+
+    Args:
+        iterable (list): list of items to batch
+        n (int): batch size
+
+    Returns:
+        list[list]: list of batches
+    """
+    return [list(iterable[i : i + n]) for i in range(0, len(iterable), n)]
 
 
 def batched_futures(
