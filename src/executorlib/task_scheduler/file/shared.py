@@ -9,6 +9,7 @@ from typing import Any
 
 from executorlib.standalone.command import get_cache_execute_command
 from executorlib.standalone.hdf import get_cache_files, get_output, get_queue_id
+from executorlib.standalone.interactive.arguments import convert_nested
 from executorlib.standalone.serialize import serialize_funct
 from executorlib.task_scheduler.file.spawner_subprocess import subprocess_terminate
 
@@ -431,24 +432,19 @@ def _convert_args_and_kwargs(
     if duplicate_dict is None:
         duplicate_dict = {}
     future_wait_key_lst: list = []
-    task_args = [
-        _convert_future(
+
+    def convert(arg: Any) -> Any:
+        return _convert_future(
             arg=arg,
             memory_dict=memory_dict,
             file_name_dict=file_name_dict,
             duplicate_dict=duplicate_dict,
             future_wait_key_lst=future_wait_key_lst,
         )
-        for arg in task_dict["args"]
-    ]
+
+    task_args = [convert_nested(arg=arg, convert=convert) for arg in task_dict["args"]]
     task_kwargs = {
-        key: _convert_future(
-            arg=arg,
-            memory_dict=memory_dict,
-            file_name_dict=file_name_dict,
-            duplicate_dict=duplicate_dict,
-            future_wait_key_lst=future_wait_key_lst,
-        )
+        key: convert_nested(arg=arg, convert=convert)
         for key, arg in task_dict["kwargs"].items()
     }
     return task_args, task_kwargs, future_wait_key_lst
@@ -492,7 +488,8 @@ def _convert_future(
             raise exception
     for k, v in memory_dict.items():
         if k in file_name_dict and (future == v or future in duplicate_dict.get(k, [])):
-            future_wait_key_lst.append(k)
+            if k not in future_wait_key_lst:
+                future_wait_key_lst.append(k)
             return FutureItem(file_name=file_name_dict[k], selector=selector)
     return arg.result()
 

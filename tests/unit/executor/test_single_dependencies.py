@@ -60,6 +60,17 @@ class TestExecutorWithDependencies(unittest.TestCase):
             future_2 = exe.submit(add_function, 1, parameter_2=future_1)
             self.assertEqual(future_2.result(), 4)
 
+    def test_futures_in_tuple(self):
+        with SingleNodeExecutor(max_cores=1) as exe:
+            cloudpickle_register(ind=1)
+            future_1 = exe.submit(add_function, 1, parameter_2=2)
+            future_2 = exe.submit(add_function, 1, parameter_2=future_1)
+            future_3 = exe.submit(merge, (future_1, future_2))
+            future_4 = exe.submit(merge, (future_3, exe.submit(raise_error, 1)))
+            self.assertEqual(future_3.result(), 7)
+            with self.assertRaises(RuntimeError):
+                future_4.result()
+
     def test_shutdown_no_wait_still_resolves_futures(self):
         exe = SingleNodeExecutor(max_cores=1)
         cloudpickle_register(ind=1)

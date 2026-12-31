@@ -7,6 +7,7 @@ from executorlib.standalone.error import (
     get_serializable_error,
 )
 from executorlib.standalone.hdf import dump, load
+from executorlib.standalone.interactive.arguments import convert_nested
 from executorlib.task_scheduler.file.shared import FutureItem
 
 
@@ -23,11 +24,10 @@ def backend_load_file(file_name: str) -> dict:
     """
     apply_dict = load(file_name=file_name)
     apply_dict["args"] = [
-        arg if not _isinstance(arg, FutureItem) else arg.result()
-        for arg in apply_dict["args"]
+        convert_nested(arg=arg, convert=_get_result) for arg in apply_dict["args"]
     ]
     apply_dict["kwargs"] = {
-        key: arg if not _isinstance(arg, FutureItem) else arg.result()
+        key: convert_nested(arg=arg, convert=_get_result)
         for key, arg in apply_dict["kwargs"].items()
     }
     return apply_dict
@@ -102,6 +102,10 @@ def backend_execute_task_in_file(file_name: str) -> None:
         output=result,
         runtime=time.time() - time_start,
     )
+
+
+def _get_result(arg: Any) -> Any:
+    return arg.result() if _isinstance(arg, FutureItem) else arg
 
 
 def _isinstance(obj: Any, cls: type) -> bool:

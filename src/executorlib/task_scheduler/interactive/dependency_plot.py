@@ -58,7 +58,7 @@ def generate_nodes_and_edges_for_plotting(
                     "label": label,
                 }
             )
-        elif isinstance(arg, list) and any(isinstance(a, Future) for a in arg):
+        elif isinstance(arg, (list, tuple)) and any(isinstance(a, Future) for a in arg):
             lst_no_future = [a if not isinstance(a, Future) else "$" for a in arg]
             node_id = len(node_lst)
             node_lst.append(
@@ -174,7 +174,7 @@ def generate_task_hash_for_plotting(task_dict: dict, future_hash_dict: dict) -> 
             return future_hash_inverse_dict[arg]
         elif isinstance(arg, Future):
             return future_hash_inverse_dict[arg]
-        elif isinstance(arg, list):
+        elif isinstance(arg, (list, tuple)):
             return [
                 convert_arg(arg=a, future_hash_inverse_dict=future_hash_inverse_dict)
                 for a in arg

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from concurrent.futures import CancelledError, Future
 from typing import Any
 
@@ -19,7 +20,7 @@ def get_future_objects_from_input(args: tuple, kwargs: dict):
         for el in lst:
             if isinstance(el, Future):
                 future_lst.append(el)
-            elif isinstance(el, list):
+            elif isinstance(el, (list, tuple)):
                 find_future_in_list(lst=el)
             elif isinstance(el, dict):
                 find_future_in_list(lst=el.values())
@@ -102,16 +103,41 @@ def update_futures_in_input(args: tuple, kwargs: dict) -> tuple[tuple, dict]:
         tuple, dict: arguments and keyword arguments with each future object in them being evaluated
     """
 
-    def get_result(arg: list[Future] | Future) -> Any:
-        if isinstance(arg, Future):
-            return arg.result()
-        elif isinstance(arg, list):
-            return [get_result(arg=el) for el in arg]
-        elif isinstance(arg, dict):
-            return {k: get_result(arg=v) for k, v in arg.items()}
-        else:
-            return arg
+    def get_result(arg: Any) -> Any:
+        return arg.result() if isinstance(arg, Future) else arg
 
-    args = tuple([get_result(arg=arg) for arg in args])
-    kwargs = {key: get_result(arg=value) for key, value in kwargs.items()}
+    args = tuple([convert_nested(arg=arg, convert=get_result) for arg in args])
+    kwargs = {
+        key: convert_nested(arg=value, convert=get_result)
+        for key, value in kwargs.items()
+    }
     return args, kwargs
+
+
+def convert_nested(arg: Any, convert: Callable) -> Any:
+    """
+    Apply a function to an argument, or to each element if the argument is a list, tuple or dictionary, which can be
+    nested.
+
+    Args:
+        arg (Any): function argument
+        convert (Callable): function to convert a single element, it returns the same object if there is nothing to do
+
+    Returns:
+        Any: converted argument, a list, tuple or dictionary without any converted element is returned unchanged
+    """
+    if isinstance(arg, dict):
+        value_dict = {k: convert_nested(arg=v, convert=convert) for k, v in arg.items()}
+        return arg if all(value_dict[k] is v for k, v in arg.items()) else value_dict
+    elif isinstance(arg, (list, tuple)):
+        value_lst = [convert_nested(arg=el, convert=convert) for el in arg]
+        if all(new is old for new, old in zip(value_lst, arg, strict=True)):
+            return arg
+        elif isinstance(arg, list):
+            return value_lst
+        elif hasattr(arg, "_make"):  # namedtuple
+            return arg._make(value_lst)
+        else:
+            return tuple(value_lst)
+    else:
+        return convert(arg)

@@ -35,6 +35,10 @@ def list_files_in_working_directory():
     return os.listdir(os.getcwd())
 
 
+def get_dict_sum(input_dict):
+    return input_dict["a"] + input_dict["b"][0] + input_dict["b"][1][0]
+
+
 def exit_without_output():
     os._exit(1)
 
@@ -104,6 +108,17 @@ class TestCacheExecutorSerial(unittest.TestCase):
                 self.assertEqual(fs3.result(timeout=15), 3)
                 fs4 = exe.submit(my_funct, 1, b=2, resource_dict=resource_dict)
                 self.assertEqual(fs4.result(timeout=15), 3)
+
+    def test_submit_futures_in_containers(self):
+        with FileTaskScheduler(execute_function=subprocess_execute) as exe:
+            fs1 = exe.submit(my_funct, 1, b=2)
+            fs2 = exe.submit(my_funct, 3, b=4)
+            fs_lst = exe.submit(sum, [fs1, fs2])
+            fs_tuple = exe.submit(sum, (fs1, fs2, fs1))
+            fs_dict = exe.submit(get_dict_sum, {"a": fs1, "b": [fs2, (fs1,)]})
+            self.assertEqual(fs_lst.result(timeout=30), 10)
+            self.assertEqual(fs_tuple.result(timeout=30), 13)
+            self.assertEqual(fs_dict.result(timeout=30), 13)
 
     def test_submit_dependency_on_duplicate_task(self):
         with FileTaskScheduler(execute_function=subprocess_execute) as exe:
@@ -639,6 +654,31 @@ class TestCacheExecutorSerial(unittest.TestCase):
         self.assertEqual(task_args, [2])
         self.assertEqual(task_kwargs, {"a": 1})
         self.assertTrue(len(future_wait_key_lst) == 0)
+
+    def test_convert_args_and_kwargs_nested(self):
+        f_done, f_wait, f_failed = Future(), Future(), Future()
+        f_done.set_result(1)
+        f_failed.set_exception(TypeError("failed before submission"))
+        task_args, task_kwargs, future_wait_key_lst = _convert_args_and_kwargs(
+            task_dict={
+                "fn": 1,
+                "args": ([f_done, f_wait], (f_done, 2)),
+                "kwargs": {"a": {"b": [(f_wait,)]}},
+            },
+            memory_dict={"wait": f_wait},
+            file_name_dict={"wait": "wait_o.h5"},
+        )
+        self.assertEqual(task_args[0][0], 1)
+        self.assertEqual(task_args[0][1]._file_name, "wait_o.h5")
+        self.assertEqual(task_args[1], (1, 2))
+        self.assertEqual(task_kwargs["a"]["b"][0][0]._file_name, "wait_o.h5")
+        self.assertEqual(future_wait_key_lst, ["wait"])
+        with self.assertRaises(TypeError):
+            _convert_args_and_kwargs(
+                task_dict={"fn": 1, "args": ([f_failed],), "kwargs": {}},
+                memory_dict={},
+                file_name_dict={},
+            )
 
     def test_convert_args_and_kwargs_failed_future(self):
         f1 = Future()
