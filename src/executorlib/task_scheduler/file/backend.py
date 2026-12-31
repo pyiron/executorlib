@@ -2,7 +2,10 @@ import os
 import time
 from typing import Any
 
-from executorlib.standalone.error import backend_write_error_file
+from executorlib.standalone.error import (
+    backend_write_error_file,
+    get_serializable_error,
+)
 from executorlib.standalone.hdf import dump, load
 from executorlib.task_scheduler.file.shared import FutureItem
 
@@ -54,7 +57,10 @@ def backend_write_file(file_name: str, output: Any, runtime: float) -> None:
         else:
             dump(
                 file_name=file_name_out + "_r.h5",
-                data_dict={"error": output["error"], "runtime": runtime},
+                data_dict={
+                    "error": get_serializable_error(error=output["error"]),
+                    "runtime": runtime,
+                },
             )
     except Exception as serialize_error:
         # Serialization failed — store the error so the job is not stuck
