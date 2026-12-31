@@ -70,6 +70,23 @@ class TestSerial(unittest.TestCase):
             with self.subTest(arg=arg):
                 self.assertIs(convert_nested(arg=arg, convert=lambda x: x), arg)
 
+    def test_container_which_contains_itself(self):
+        f1 = Future()
+        f1.set_result(1)
+        lst = [f1]
+        lst.append((lst,))
+        self.assertEqual(get_future_objects_from_input(args=(lst,), kwargs={"a": lst}), [f1, f1])
+        cyclic_lst, cyclic_dict = [], {}
+        cyclic_lst.append((cyclic_lst,))
+        cyclic_dict["a"] = [cyclic_dict]
+        for arg in [cyclic_lst, cyclic_dict]:
+            self.assertEqual(get_future_objects_from_input(args=(arg,), kwargs={}), [])
+            self.assertIs(convert_nested(arg=arg, convert=lambda x: x), arg)
+        shared = [f1]
+        self.assertEqual(
+            update_futures_in_input(args=([shared, shared],), kwargs={})[0], ([[1], [1]],)
+        )
+
     def test_update_futures_in_input_without_future(self):
         input_args = (1, 2)
         input_kwargs = {"a": 1}

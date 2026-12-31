@@ -5,6 +5,10 @@ from concurrent.futures import Future
 
 import cloudpickle
 
+from executorlib.standalone.interactive.arguments import (
+    convert_nested,
+    get_future_objects_from_input,
+)
 from executorlib.standalone.select import FutureSelector
 
 
@@ -30,6 +34,9 @@ def generate_nodes_and_edges_for_plotting(
         args = sig.bind(*funct_dict["args"], **funct_dict["kwargs"])
         funct_dict["signature"] = args.arguments
         return funct_dict
+
+    def has_future(arg):
+        return len(get_future_objects_from_input(args=(arg,), kwargs={})) > 0
 
     def add_element(arg, link_to, label=""):
         """
@@ -58,8 +65,8 @@ def generate_nodes_and_edges_for_plotting(
                     "label": label,
                 }
             )
-        elif isinstance(arg, (list, tuple)) and any(isinstance(a, Future) for a in arg):
-            lst_no_future = [a if not isinstance(a, Future) else "$" for a in arg]
+        elif isinstance(arg, (list, tuple)) and has_future(arg):
+            lst_no_future = [a if not has_future(a) else "$" for a in arg]
             node_id = len(node_lst)
             node_lst.append(
                 {
@@ -72,11 +79,11 @@ def generate_nodes_and_edges_for_plotting(
             )
             edge_lst.append({"start": node_id, "end": link_to, "label": label})
             for i, a in enumerate(arg):
-                if isinstance(a, Future):
+                if has_future(a):
                     add_element(arg=a, link_to=node_id, label=str(i))
-        elif isinstance(arg, dict) and any(isinstance(a, Future) for a in arg.values()):
+        elif isinstance(arg, dict) and has_future(arg):
             dict_no_future = {
-                kt: vt if not isinstance(vt, Future) else "$" for kt, vt in arg.items()
+                kt: vt if not has_future(vt) else "$" for kt, vt in arg.items()
             }
             node_id = len(node_lst)
             node_lst.append(
@@ -146,7 +153,7 @@ def generate_task_hash_for_plotting(task_dict: dict, future_hash_dict: dict) -> 
 
     def convert_arg(arg, future_hash_inverse_dict):
         """
-        Convert an argument to its hash representation.
+        Convert a single argument, which is not a container, to its hash representation.
 
         Args:
             arg: Argument to be converted.
@@ -174,26 +181,19 @@ def generate_task_hash_for_plotting(task_dict: dict, future_hash_dict: dict) -> 
             return future_hash_inverse_dict[arg]
         elif isinstance(arg, Future):
             return future_hash_inverse_dict[arg]
-        elif isinstance(arg, (list, tuple)):
-            return [
-                convert_arg(arg=a, future_hash_inverse_dict=future_hash_inverse_dict)
-                for a in arg
-            ]
-        elif isinstance(arg, dict):
-            return {
-                k: convert_arg(arg=v, future_hash_inverse_dict=future_hash_inverse_dict)
-                for k, v in arg.items()
-            }
         else:
             return arg
 
     future_hash_inverted_dict = {v: k for k, v in future_hash_dict.items()}
+
+    def convert(arg):
+        return convert_arg(arg=arg, future_hash_inverse_dict=future_hash_inverted_dict)
+
     args_for_hash = [
-        convert_arg(arg=arg, future_hash_inverse_dict=future_hash_inverted_dict)
-        for arg in task_dict["args"]
+        convert_nested(arg=arg, convert=convert) for arg in task_dict["args"]
     ]
     kwargs_for_hash = {
-        k: convert_arg(arg=v, future_hash_inverse_dict=future_hash_inverted_dict)
+        k: convert_nested(arg=v, convert=convert)
         for k, v in task_dict["kwargs"].items()
     }
     return cloudpickle.dumps(

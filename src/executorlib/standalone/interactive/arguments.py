@@ -16,17 +16,15 @@ def get_future_objects_from_input(args: tuple, kwargs: dict):
     """
     future_lst = []
 
-    def find_future_in_list(lst):
-        for el in lst:
-            if isinstance(el, Future):
-                future_lst.append(el)
-            elif isinstance(el, (list, tuple)):
-                find_future_in_list(lst=el)
-            elif isinstance(el, dict):
-                find_future_in_list(lst=el.values())
+    def find_future(arg: Any, parents: tuple = ()):
+        if isinstance(arg, Future):
+            future_lst.append(arg)
+        elif isinstance(arg, (list, tuple, dict)) and not _is_in(arg, parents):
+            for el in arg.values() if isinstance(arg, dict) else arg:
+                find_future(arg=el, parents=(*parents, arg))
 
-    find_future_in_list(lst=args)
-    find_future_in_list(lst=kwargs.values())
+    find_future(arg=args)
+    find_future(arg=kwargs)
 
     return future_lst
 
@@ -114,7 +112,7 @@ def update_futures_in_input(args: tuple, kwargs: dict) -> tuple[tuple, dict]:
     return args, kwargs
 
 
-def convert_nested(arg: Any, convert: Callable) -> Any:
+def convert_nested(arg: Any, convert: Callable, parents: tuple = ()) -> Any:
     """
     Apply a function to an argument, or to each element if the argument is a list, tuple or dictionary, which can be
     nested.
@@ -122,22 +120,33 @@ def convert_nested(arg: Any, convert: Callable) -> Any:
     Args:
         arg (Any): function argument
         convert (Callable): function to convert a single element, it returns the same object if there is nothing to do
+        parents (tuple): containers around the argument, a container which contains itself is not followed again
 
     Returns:
         Any: converted argument, a list, tuple or dictionary without any converted element is returned unchanged
     """
-    if isinstance(arg, dict):
-        value_dict = {k: convert_nested(arg=v, convert=convert) for k, v in arg.items()}
+    if _is_in(arg, parents):
+        return arg
+    elif isinstance(arg, dict):
+        value_dict = {
+            k: convert_nested(arg=v, convert=convert, parents=(*parents, arg))
+            for k, v in arg.items()
+        }
         return arg if all(value_dict[k] is v for k, v in arg.items()) else value_dict
     elif isinstance(arg, (list, tuple)):
-        value_lst = [convert_nested(arg=el, convert=convert) for el in arg]
+        value_lst = [
+            convert_nested(arg=el, convert=convert, parents=(*parents, arg))
+            for el in arg
+        ]
         if all(new is old for new, old in zip(value_lst, arg, strict=True)):
             return arg
         elif isinstance(arg, list):
             return value_lst
-        elif hasattr(arg, "_make"):  # namedtuple
-            return arg._make(value_lst)
-        else:
-            return tuple(value_lst)
+        else:  # _make() is the constructor of a namedtuple
+            return getattr(arg, "_make", tuple)(value_lst)
     else:
         return convert(arg)
+
+
+def _is_in(arg: Any, parents: tuple) -> bool:
+    return any(arg is parent for parent in parents)
