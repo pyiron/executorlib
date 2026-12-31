@@ -1,13 +1,18 @@
 from concurrent.futures import CancelledError, Future
 import unittest
+from collections import OrderedDict, namedtuple
 
 from executorlib.standalone.interactive.arguments import (
     check_exception_was_raised,
     check_list_of_futures_is_done,
+    convert_nested,
     get_exception_lst,
     get_future_objects_from_input,
     update_futures_in_input,
 )
+
+
+Point = namedtuple("Point", ["x", "y"])
 
 
 class TestSerial(unittest.TestCase):
@@ -45,6 +50,42 @@ class TestSerial(unittest.TestCase):
         output_args, output_kwargs = update_futures_in_input(args=input_args, kwargs=input_kwargs)
         self.assertEqual(output_args, (1, 2, 1, [2], {3: 3}))
         self.assertEqual(output_kwargs, {"a": 1, "b": [4], "c": {"d": 5}, "e": 6})
+
+    def test_futures_in_tuple(self):
+        f1 = Future()
+        f1.set_result(1)
+        f2 = Future()
+        f2.set_result(2)
+        input_args = ((f1, 0), {"a": [(f2,)]})
+        input_kwargs = {"p": Point(x=f1, y=f2)}
+        future_lst = get_future_objects_from_input(args=input_args, kwargs=input_kwargs)
+        self.assertEqual(future_lst, [f1, f2, f1, f2])
+        output_args, output_kwargs = update_futures_in_input(args=input_args, kwargs=input_kwargs)
+        self.assertEqual(output_args, ((1, 0), {"a": [(2,)]}))
+        self.assertEqual(output_kwargs, {"p": Point(x=1, y=2)})
+        self.assertIsInstance(output_kwargs["p"], Point)
+
+    def test_convert_nested_unchanged(self):
+        for arg in [[1, (2,)], (1, [2]), Point(x=1, y=2), OrderedDict(a=[1]), [], (), {}]:
+            with self.subTest(arg=arg):
+                self.assertIs(convert_nested(arg=arg, convert=lambda x: x), arg)
+
+    def test_container_which_contains_itself(self):
+        f1 = Future()
+        f1.set_result(1)
+        lst = [f1]
+        lst.append((lst,))
+        self.assertEqual(get_future_objects_from_input(args=(lst,), kwargs={"a": lst}), [f1, f1])
+        cyclic_lst, cyclic_dict = [], {}
+        cyclic_lst.append((cyclic_lst,))
+        cyclic_dict["a"] = [cyclic_dict]
+        for arg in [cyclic_lst, cyclic_dict]:
+            self.assertEqual(get_future_objects_from_input(args=(arg,), kwargs={}), [])
+            self.assertIs(convert_nested(arg=arg, convert=lambda x: x), arg)
+        shared = [f1]
+        self.assertEqual(
+            update_futures_in_input(args=([shared, shared],), kwargs={})[0], ([[1], [1]],)
+        )
 
     def test_update_futures_in_input_without_future(self):
         input_args = (1, 2)

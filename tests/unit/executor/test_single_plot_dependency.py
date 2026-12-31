@@ -144,6 +144,43 @@ class TestLocalExecutorWithDependencies(unittest.TestCase):
             self.assertEqual(len(nodes), 14)
             self.assertEqual(len(edges), 22)
 
+    def test_future_input_tuple(self):
+        with SingleNodeExecutor(plot_dependency_graph=True) as exe:
+            cloudpickle_register(ind=1)
+            future_1 = exe.submit(add_function, 1, parameter_2=2)
+            exe.submit(merge, (future_1, 3))
+            nodes, edges = generate_nodes_and_edges_for_plotting(
+                task_hash_dict=exe._task_scheduler._task_hash_dict,
+                future_hash_inverse_dict={
+                    v: k for k, v in exe._task_scheduler._future_hash_dict.items()
+                },
+            )
+            self.assertEqual(len(nodes), 5)
+            self.assertEqual(len(edges), 4)
+
+    def test_future_input_nested_tuple(self):
+        with SingleNodeExecutor(plot_dependency_graph=True) as exe:
+            cloudpickle_register(ind=1)
+            future_1 = exe.submit(add_function, 1, parameter_2=2)
+            exe.submit(merge, ((future_1,),))
+            nodes, edges = generate_nodes_and_edges_for_plotting(
+                task_hash_dict=exe._task_scheduler._task_hash_dict,
+                future_hash_inverse_dict={
+                    v: k for k, v in exe._task_scheduler._future_hash_dict.items()
+                },
+            )
+            self.assertEqual(len(nodes), 6)
+            self.assertEqual(len(edges), 5)
+            self.assertIn(0, [edge["start"] for edge in edges])
+
+    def test_list_and_tuple_are_different_tasks(self):
+        with SingleNodeExecutor(plot_dependency_graph=True) as exe:
+            cloudpickle_register(ind=1)
+            future_1 = exe.submit(merge, (1, 2))
+            future_2 = exe.submit(merge, [1, 2])
+            exe.submit(add_function, future_1, parameter_2=future_2)
+            self.assertEqual(len(exe._task_scheduler._task_hash_dict), 3)
+
     def test_future_input_dict(self):
         with SingleNodeExecutor(plot_dependency_graph=True) as exe:
             exe.submit(
